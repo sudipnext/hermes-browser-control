@@ -427,8 +427,15 @@ describe("MCP tools", () => {
     const { host, callTool } = await setup();
     const both = await callTool("click", { x: 1, y: 2, ref: "e1" });
     expect(both.isError).toBe(true);
-    expect(text(both)).toMatch(/either x\/y or ref, not both/);
-    expect(text(await callTool("click", {}))).toMatch(/Pass x and y .* or ref.*Nothing was clicked\..*\[invalid_params\]$/);
+    expect(text(both)).toMatch(/only one of x\/y, ref or target/);
+    expect(text(await callTool("click", { ref: "e1", target: { text: "Save" } }))).toMatch(/only one of x\/y, ref or target/);
+    expect((await callTool("click", { target: {} })).isError).toBe(true);
+    expect((await callTool("click", { target: { txt: "Save" } })).isError).toBe(true);
+    expect((await callTool("click", { target: { text: "Save", nth: -1 } })).isError).toBe(true);
+    expect(text(await callTool("drag", { fromTarget: { text: "A" }, toX: 1 }))).toMatch(/Pass toX and toY/);
+    expect(text(await callTool("form_input", { value: "x" }))).toMatch(/either ref or target/);
+    expect(text(await callTool("scroll", {}))).toMatch(/non-zero deltaX or deltaY, or a ref or target/);
+    expect(text(await callTool("click", {}))).toMatch(/Pass x and y .*, ref .* or target\. Nothing was clicked\..*\[invalid_params\]$/);
     expect(text(await callTool("drag", { fromRef: "e1", toX: 1 }))).toMatch(/Pass toX and toY/);
     expect((await callTool("click", { ref: "button" })).isError).toBe(true);
     expect((await callTool("find", {})).isError).toBe(true);

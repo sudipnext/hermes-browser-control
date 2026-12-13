@@ -20,6 +20,7 @@ Getting started
 
 Finding and acting
 - Locate elements with find or read_page (filter "interactive" is short) and act by ref: click, type, form_input, scroll, drag, mouse_move. find works without a prior read_page and its container text tells duplicate buttons apart. An element keeps its ref across reads until the page navigates; a re-rendered element is re-matched on use and the result says so. After a stale_ref error, find or read again.
+- Or act by target, no read needed: click, type, form_input, scroll, drag and mouse_move take target { text, role, name, label, placeholder, selector, within, nth, exact }, e.g. click { target: { text: "Add to cart", within: "Red mug" } } or form_input { target: { label: "Email" }, value }. Several matches do nothing and return ambiguous_target with candidate refs: pick a ref or add within/nth. target_covered names what sits on top (close it first); the result names the element acted on.
 - Use x/y coordinates only from a fresh screenshot of that tab, never from memory or guesses.
 - Verify with the cheapest signal: the action's own result, then get_text or find, then read_page. Take a screenshot only for visual questions.
 - Don't add fixed sleeps. navigate, tab_create and actions return once done; if content arrives later, check for it with find or get_text and use short waits between checks.

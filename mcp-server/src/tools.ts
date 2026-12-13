@@ -500,25 +500,32 @@ function registerPageTools(server: McpServer, bridge: BrowserRouter): void {
     "form_input",
     {
       description:
-        "Set a form control by ref in one step, firing input and change events: a select's option (by value or " +
-        "label; an array for multi-selects), a checkbox or radio (true/false), or the whole value of a text input " +
-        "or textarea. Prefer it to clicking through native selects or retyping a field. Use type instead when a " +
-        "site reacts to keystrokes (autocomplete, search-as-you-type). Password, card and one-time-code fields are " +
-        "refused: the user fills those. Returns the control's new value.",
+        "Set a form control by ref or target in one step, firing input and change events: a select's option (by " +
+        "value or label; an array for multi-selects), a checkbox or radio (true/false), or the whole text of a text " +
+        "input, textarea or contenteditable editor. Prefer it to clicking through native selects or retyping a " +
+        "field. Use type instead when a site reacts to keystrokes (autocomplete, search-as-you-type). Password, card " +
+        "and one-time-code fields are refused: the user fills those. Returns the control's ref, role, name and new value.",
       inputSchema: {
-        ref: z.string().regex(/^e\d+$/, 'a ref looks like "e12"').describe("Element ref from read_page or find"),
+        ref: ref("Control", false),
+        target: target('Control, e.g. { label: "Email" } or { role: "combobox", name: "Size" },'),
         value: z
           .union([z.string(), z.number(), z.boolean(), z.array(z.string())])
           .describe("Option value/label, true/false, or text"),
         tabId: inputTabId,
       },
     },
-    (args) => call(() => bridge.request(Methods.FormInput, args, ACT_OPTIONS)),
+    (args) =>
+      checked(
+        (args.ref === undefined) === (args.target === undefined)
+          ? "pass either ref or target (one of the two)"
+          : emptyTarget(args.target, "target"),
+        () => bridge.request(Methods.FormInput, args, ACT_OPTIONS),
+      ),
   );
 }
 
 const coord = (what: string) =>
-  z.number().optional().describe(`${what}, in pixels of the latest screenshot of the tab (or pass a ref instead)`);
+  z.number().optional().describe(`${what}, in pixels of the latest screenshot of the tab (or pass a ref or target instead)`);
 const ref = (what = "Element", insteadOfCoords = true) =>
   z
     .string()
@@ -527,13 +534,48 @@ const ref = (what = "Element", insteadOfCoords = true) =>
     .describe(`${what} ref from read_page or find (e.g. "e12")${insteadOfCoords ? ", instead of coordinates" : ""}`);
 const inputTabId = tabId.optional().describe("Tab to act on; defaults to the active tab of the Hermes group");
 
-/** A point needs x and y, or a ref, but not both. Returns the problem, if any. */
-function targetError(args: { x?: number; y?: number; ref?: string }, what?: string): string | undefined {
+const targetText = (what: string) => z.string().min(1).max(500).optional().describe(what);
+/** An element described by what it shows; every given field must match. */
+const target = (what = "Element") =>
+  z
+    .object({
+      text: targetText("Visible text: a button's or link's text, a heading, or a run of text"),
+      role: targetText('Accessibility role, e.g. "button", "link", "textbox", "checkbox", "combobox"'),
+      name: targetText("Accessible name (what read_page shows in quotes)"),
+      label: targetText("A form field's label"),
+      placeholder: targetText("A text field's placeholder"),
+      selector: targetText("CSS selector (top document)"),
+      within: targetText('Only inside this: a ref ("e12") or text of the surrounding card, row, form, dialog or landmark'),
+      nth: z.number().int().min(0).max(1000).optional().describe("Pick this match, 0-based in page order, when several match"),
+      exact: z.boolean().optional().describe("Whole-text matches only (case-insensitive), no substrings"),
+    })
+    .strict()
+    .optional()
+    .describe(
+      `${what} described by what it shows, instead of a ref or coordinates. Text matches exactly first, then ` +
+        "ignoring case, then as a substring. Hidden and disabled elements are skipped. Several matches and no nth: " +
+        "nothing is done and the error lists the candidates (ambiguous_target).",
+    );
+
+const LOCATOR_FIELDS = ["text", "role", "name", "label", "placeholder", "selector"] as const;
+
+/** A target needs at least one field that finds elements (within, nth and exact only narrow). */
+function emptyTarget(t: unknown, name: string): string | undefined {
+  if (t === undefined || t === null || typeof t !== "object") return undefined;
+  if (LOCATOR_FIELDS.some((k) => (t as Record<string, unknown>)[k] !== undefined)) return undefined;
+  return `${name} needs at least one of ${LOCATOR_FIELDS.join(", ")}`;
+}
+
+/** A point needs one of x and y, a ref or a target. Returns the problem, if any. */
+function targetError(args: { x?: number; y?: number; ref?: string; target?: unknown }, what?: string): string | undefined {
   const name = (k: string) => (what ? `${what}${k[0]!.toUpperCase()}${k.slice(1)}` : k);
+  const empty = emptyTarget(args.target, name("target"));
+  if (empty) return empty;
   const hasXY = args.x !== undefined || args.y !== undefined;
-  if (args.ref !== undefined && hasXY) return `pass either ${name("x")}/${name("y")} or ${name("ref")}, not both`;
-  if (args.ref === undefined && (args.x === undefined || args.y === undefined)) {
-    return `pass ${name("x")} and ${name("y")} (screenshot pixels) or ${name("ref")} (from read_page)`;
+  const given = [hasXY, args.ref !== undefined, args.target !== undefined].filter(Boolean).length;
+  if (given > 1) return `pass only one of ${name("x")}/${name("y")}, ${name("ref")} or ${name("target")}`;
+  if (given === 0 || (hasXY && (args.x === undefined || args.y === undefined))) {
+    return `pass ${name("x")} and ${name("y")} (screenshot pixels), ${name("ref")} (from read_page or find) or ${name("target")}`;
   }
   return undefined;
 }
@@ -545,8 +587,9 @@ function checked(problem: string | undefined, run: () => Promise<unknown>): Prom
 
 function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
   const coordsNote =
-    "Target a ref from read_page or find (preferred: scrolled into view, then its centre is used) or x/y, pixels " +
-    "of the latest full screenshot of the tab (take a fresh one first; never guess coordinates).";
+    "Act on a ref from read_page or find, a target ({ text, role, label... }, no read needed), or x/y in pixels " +
+    "of the latest full screenshot (never guess). Refs and targets are scrolled into view; a target must be visible, " +
+    "enabled, still and uncovered (target_covered names the cover). The result names what was acted on.";
 
   server.registerTool(
     "screenshot",
@@ -595,6 +638,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         x: coord("X"),
         y: coord("Y"),
         ref: ref(),
+        target: target(),
         button: z.enum(["left", "right", "middle"]).optional().describe("Mouse button (default left)"),
         clickCount: z.number().int().min(1).max(3).optional().describe("2 = double click, 3 = triple click"),
         modifiers: z.string().optional().describe('Keys held during the click, e.g. "ctrl" or "shift+ctrl"'),
@@ -608,7 +652,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     "mouse_move",
     {
       description: `Move the mouse to a point or element in a Hermes tab, to hover (menus, tooltips). ${coordsNote}`,
-      inputSchema: { x: coord("X"), y: coord("Y"), ref: ref(), tabId: inputTabId },
+      inputSchema: { x: coord("X"), y: coord("Y"), ref: ref(), target: target(), tabId: inputTabId },
     },
     (args) => checked(targetError(args), () => bridge.request(Methods.MouseMove, args, ACT_OPTIONS)),
   );
@@ -617,23 +661,26 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     "drag",
     {
       description:
-        "Drag with the left button: press at the start (fromRef or fromX/fromY), move to the end (toRef or " +
-        `toX/toY) in steps, release. For sliders, sortable lists, drawing. ${coordsNote}`,
+        "Drag with the left button: press at the start (fromRef, fromTarget or fromX/fromY), move to the end " +
+        `(toRef, toTarget or toX/toY) in steps, release. For sliders, sortable lists, drawing. ${coordsNote} ` +
+        "The end may be covered (a drop zone under a preview).",
       inputSchema: {
         fromX: coord("Start X"),
         fromY: coord("Start Y"),
         fromRef: ref("Start element"),
+        fromTarget: target("Start element"),
         toX: coord("End X"),
         toY: coord("End Y"),
         toRef: ref("End element"),
+        toTarget: target("End element"),
         steps: z.number().int().min(1).max(100).optional().describe("Intermediate mouse moves (default 10)"),
         tabId: inputTabId,
       },
     },
     (args) =>
       checked(
-        targetError({ x: args.fromX, y: args.fromY, ref: args.fromRef }, "from") ??
-          targetError({ x: args.toX, y: args.toY, ref: args.toRef }, "to"),
+        targetError({ x: args.fromX, y: args.fromY, ref: args.fromRef, target: args.fromTarget }, "from") ??
+          targetError({ x: args.toX, y: args.toY, ref: args.toRef, target: args.toTarget }, "to"),
         () => bridge.request(Methods.Drag, args, ACT_OPTIONS),
       ),
   );
@@ -643,35 +690,46 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     {
       description:
         `Scroll with the mouse wheel at a point or element, scrolling whatever is under it. ${coordsNote} ` +
-        "deltaY > 0 scrolls down, deltaX > 0 right, in CSS pixels. Acting on a ref already scrolls it into view, " +
-        "and read_page and get_text cover the whole page, so scroll only to load more content or to see something.",
+        "deltaY > 0 scrolls down, deltaX > 0 right, in CSS pixels; with a ref or target and no delta, scrolls it " +
+        "into view. Actions and read_page already cover the whole page: scroll only to load more or to look.",
       inputSchema: {
         x: coord("X"),
         y: coord("Y"),
         ref: ref(),
+        target: target(),
         deltaX: z.number().optional().describe("Horizontal scroll amount in CSS px"),
         deltaY: z.number().optional().describe("Vertical scroll amount in CSS px"),
         tabId: inputTabId,
       },
     },
-    (args) => checked(targetError(args), () => bridge.request(Methods.Scroll, args, ACT_OPTIONS)),
+    (args) =>
+      checked(
+        args.deltaX || args.deltaY || args.ref !== undefined || args.target !== undefined ? targetError(args) : "pass a non-zero deltaX or deltaY, or a ref or target to scroll into view",
+        () => bridge.request(Methods.Scroll, args, ACT_OPTIONS),
+      ),
   );
 
   server.registerTool(
     "type",
     {
       description:
-        "Type text into a Hermes tab as keystrokes: into the element ref (clicked first to focus it), or else into " +
-        "the focused element. Text is inserted where the cursor is; to replace a field's value use form_input, or " +
+        "Type text into a Hermes tab as keystrokes: into the element ref or target (clicked first to focus it), or " +
+        "else into the focused element. Text is inserted where the cursor is; to replace a field's value use form_input, or " +
         'key "ctrl+a" first. Use key for Enter, Tab and shortcuts. Never type passwords, card numbers or codes: ' +
         "such fields are refused, and the user enters them.",
       inputSchema: {
         text: z.string().min(1).describe("Text to insert"),
         ref: ref("Field to click and type into (optional):", false),
+        target: target("Field to click and type into (optional), e.g. { label: \"Email\" },"),
         tabId: inputTabId,
       },
     },
-    (args) => call(() => bridge.request(Methods.Type, args, ACT_OPTIONS)),
+    (args) =>
+      checked(
+        args.ref !== undefined && args.target !== undefined ? "pass either ref or target, not both" : emptyTarget(args.target, "target"),
+        () =>
+        bridge.request(Methods.Type, args, ACT_OPTIONS),
+      ),
   );
 
   server.registerTool(

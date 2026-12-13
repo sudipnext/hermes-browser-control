@@ -277,8 +277,14 @@ Hermes names the tools `mcp_browser_control_<tool>` (`mcp_browser_control_screen
 Chrome restarts; the `status` tool reports whether the extension answers.
 
 Coordinates (`x`, `y`, ...) are pixels of the tab's latest screenshot; `ref` is an
-element ref like `e12` from `read_page` or `find`. `tabId` defaults to the active Hermes
-tab.
+element ref like `e12` from `read_page` or `find`; `target` describes an element instead,
+`{ text?, role?, name?, label?, placeholder?, selector?, within?, nth?, exact? }` (every given
+field must match; text matches exactly, then ignoring case, then as a substring unless
+`exact`). Several matches and no `nth` do nothing and fail with `[ambiguous_target]`, listing
+up to 8 candidates with refs and container text. Before acting, a target is scrolled into
+view and must be visible, enabled, still (same box over two animation frames) and not
+covered (`[target_covered]` names the element on top). Results name what was acted on:
+`ref`, `role`, `name` and the point. `tabId` defaults to the active Hermes tab.
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
@@ -289,16 +295,16 @@ tab.
 | `tab_select` | `tabId` | Make a Hermes tab the active one |
 | `navigate` | `url?` or `action?` (`back` / `forward` / `reload`), `tabId?`, `timeoutMs?` | Load a URL or move through history; waits for the load (returns `loaded: false` on timeout) |
 | `screenshot` | `tabId?`, `format?` (`jpeg` / `png`), `quality?`, `region?` | Viewport image, long side <= 1568 px, plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop |
-| `click` | `x?`, `y?` or `ref?`, `button?`, `clickCount?`, `modifiers?`, `tabId?` | Click (left/right/middle, double/triple, with modifiers) |
-| `mouse_move` | `x?`, `y?` or `ref?`, `tabId?` | Move the mouse (hover) |
-| `drag` | `fromX?`, `fromY?` or `fromRef?`; `toX?`, `toY?` or `toRef?`; `steps?`, `tabId?` | Press, move, release |
-| `scroll` | `x?`, `y?` or `ref?`, `deltaX?`, `deltaY?`, `tabId?` | Mouse-wheel scroll of whatever is under the point (`deltaY > 0` scrolls down) |
-| `type` | `text`, `ref?`, `tabId?` | Insert text, clicking `ref` first if given |
+| `click` | `x?`, `y?`, `ref?` or `target?`, `button?`, `clickCount?`, `modifiers?`, `tabId?` | Click (left/right/middle, double/triple, with modifiers) |
+| `mouse_move` | `x?`, `y?`, `ref?` or `target?`, `tabId?` | Move the mouse (hover) |
+| `drag` | `fromX?`, `fromY?`, `fromRef?` or `fromTarget?`; `toX?`, `toY?`, `toRef?` or `toTarget?`; `steps?`, `tabId?` | Press, move, release |
+| `scroll` | `x?`, `y?`, `ref?` or `target?`, `deltaX?`, `deltaY?`, `tabId?` | Mouse-wheel scroll of whatever is under the point (`deltaY > 0` scrolls down); with a ref or target and no delta, scroll it into view |
+| `type` | `text`, `ref?` or `target?`, `tabId?` | Insert text, clicking `ref` / `target` first if given |
 | `key` | `keys`, `tabId?` | Press combos like `Enter`, `ctrl+a`, `shift+Tab` (space-separated for several) |
 | `read_page` | `filter?` (`all` / `interactive`), `ref?`, `viewport_only?`, `max_chars?`, `tabId?` | Accessibility tree as compact text, one node per line with role, name, value, state; controls and landmarks carry refs. `ref` limits it to one subtree; the header shows size against the caps |
 | `find` | `query?`, `role?`, `limit?`, `tabId?` | Ranked search by words and/or role, no `read_page` needed; each match has ref, role, name, `inViewport` and the `container` text that tells duplicates apart |
 | `get_text` | `max_chars?`, `tabId?` | Readable text of the page (main/article region when present) |
-| `form_input` | `ref`, `value`, `tabId?` | Set a select, checkbox, radio, input or textarea, firing input/change events |
+| `form_input` | `ref` or `target`, `value`, `tabId?` | Set a select, checkbox, radio, input, textarea or contenteditable editor, firing input/change events |
 | `js` | `code`, `timeoutMs?`, `max_chars?`, `tabId?` | Run JavaScript in the page (promises and top-level await); returns the value as JSON |
 | `dialog` | `action` (`accept` / `dismiss`), `text?`, `tabId?` | Answer the open `alert` / `confirm` / `prompt` |
 | `wait` | `ms` | Sleep up to 10 s |

@@ -76,6 +76,8 @@ code instead.
 | `invalid_request`, `method_not_found`, `message_too_large` | Protocol problems; mostly a version mismatch or an oversized request |
 | `tab_not_found`, `tab_not_allowed` | The tab is gone, or isn't in the Hermes group |
 | `stale_ref` | The page changed since the refs were read |
+| `target_not_found`, `ambiguous_target` | A `target` ({ text, role, label... }) matches nothing, or several elements and no `nth` (the error lists up to 8 candidates with refs and container text) |
+| `target_covered`, `target_not_actionable` | The target is under another element (named in the message), or is disabled, invisible or keeps moving |
 | `site_blocked`, `site_denied`, `approval_timeout` | The site is on the blocklist, was denied, or wasn't approved in time |
 | `sensitive_field` | A password, card or one-time-code field |
 | `dialog_open` | An alert/confirm/prompt blocks the page |
