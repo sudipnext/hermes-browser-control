@@ -7,7 +7,8 @@
 # Removes what install.sh set up: the native host manifests (every supported
 # browser), the install directory, the hermes-browser-control command, and the
 # Hermes MCP entry (`hermes mcp remove browser-control`). What an install from
-# before the rename (hermes-chrome-control) left goes too. The extension itself
+# before the rename (hermes-chrome-control) left goes too, including the host
+# manifests under the old name that install.sh keeps for 0.2.x add-ons. The extension itself
 # is removed in Chrome: chrome://extensions -> Hermes Browser Control -> Remove.
 #
 # Options:

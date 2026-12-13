@@ -115,15 +115,17 @@ for Updates* does it now). `--version vX.Y.Z` installs a specific release, inclu
 older one.
 
 **From hermes-chrome-control (0.2.x and older).** The same command migrates it: after
-installing into `~/.local/share/hermes-browser-control`, it removes the old host
-manifests (`com.sudipnext.hermes_chrome_control.json`), the old log directory and the
+installing into `~/.local/share/hermes-browser-control`, it points the old host
+manifests (`com.sudipnext.hermes_chrome_control.json`) at the new host, so the old
+host name keeps working for add-ons that haven't updated or been reloaded yet. It
+removes the old log directory and the
 old install directory, which becomes a link to the new one so Chrome keeps loading the
 unpacked extension from where you loaded it. The Hermes entry `chrome-control` is
 replaced by `browser-control`, so the tools are now named `mcp_browser_control_<tool>`.
 `hermes-chrome-control` stays as an alias of the `hermes-browser-control` command, and
 the `HERMES_CHROME_CONTROL_*` environment variables still work. Reload the extension in
-Chrome, and in Firefox let the add-on update (until it does, it looks for the host under
-its old name).
+Chrome and let the Firefox add-on update by itself; until then they keep connecting
+under the old name.
 
 ## Uninstall
 
