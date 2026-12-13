@@ -8,7 +8,7 @@
 // Element refs: every element the tree mentions gets a number, kept in a
 // registry in this world. The registry has a random token; a new document
 // gets a new registry (and token), which is how refs go stale on navigation.
-import { OVERLAY_HOST_ATTRIBUTE, sensitiveFieldReason } from "@hermes-chrome-control/shared";
+import { OVERLAY_HOST_ATTRIBUTE, sensitiveFieldReason } from "@hermes-browser-control/shared";
 import { INTERACTIVE_ROLES, type AXNode, type AXProperty, type Box } from "./ax-tree.js";
 import {
   DIALOG_EVENT,

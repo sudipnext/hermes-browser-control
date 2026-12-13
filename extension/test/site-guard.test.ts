@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ErrorCodes, Methods, MethodError, StorageKeys } from "@hermes-chrome-control/shared";
+import { ErrorCodes, Methods, MethodError, StorageKeys } from "@hermes-browser-control/shared";
 import { DialogInterrupt } from "../src/debugger.js";
 import type { Handler } from "../src/handlers.js";
 import { SiteGuard, gateHandlers, type StorageArea } from "../src/site-guard.js";

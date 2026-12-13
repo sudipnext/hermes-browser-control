@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { MethodError } from "@hermes-chrome-control/shared";
+import { MethodError } from "@hermes-browser-control/shared";
 import { createHandlers, dispatch } from "../src/handlers.js";
 import {
   TabController,

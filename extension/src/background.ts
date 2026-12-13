@@ -9,6 +9,7 @@ import {
   Events,
   HERMES_GROUP_TITLE,
   MethodError,
+  LEGACY_NATIVE_HOST_NAME,
   NATIVE_HOST_NAME,
   StorageKeys,
   type ApprovalDecisionMessage,
@@ -17,7 +18,7 @@ import {
   type Event as ProtocolEvent,
   isErrorResponse,
   isResponse,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import { AgentControl, STOPPED_MESSAGE } from "./control.js";
 import type { Driver, DriverContext } from "./driver.js";
 import { createHandlers, dispatch } from "./handlers.js";
@@ -227,6 +228,8 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
 
   const connection = new NativeConnection({
     hostName: NATIVE_HOST_NAME,
+    // Installs from before the rename register the host under the old name.
+    fallbackHostNames: [LEGACY_NATIVE_HOST_NAME],
     connect: (name) => api.runtime.connectNative(name),
     lastError: () => api.runtime.lastError?.message,
     log,

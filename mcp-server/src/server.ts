@@ -4,7 +4,7 @@ import type { BrowserRouter } from "./router.js";
 import { registerTools } from "./tools.js";
 import pkg from "../package.json" with { type: "json" };
 
-export const SERVER_NAME = "hermes-chrome-control";
+export const SERVER_NAME = "hermes-browser-control";
 export const SERVER_VERSION: string = pkg.version;
 
 /** An MCP server with every browser tool registered, talking through `bridge`. */

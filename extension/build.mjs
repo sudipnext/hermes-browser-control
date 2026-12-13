@@ -25,7 +25,7 @@ const FIREFOX_MIN_VERSION = "139.0";
 /** Written by `npm run release -- --sign-firefox` and attached to every release. */
 const FIREFOX_UPDATE_URL = "https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/updates.json";
 
-/** The add-on's name in Firefox and on addons.mozilla.org (Chrome keeps "Hermes Chrome Control"). */
+/** The add-on's name in Firefox and on addons.mozilla.org (Chrome keeps "Hermes Browser Control"). */
 export const FIREFOX_NAME = "Browser Control for Hermes Agent";
 const FIREFOX_DESCRIPTION = 'Lets Hermes Agent drive Firefox, in the "Hermes" tab group only. Needs the Hermes native host from the installer.';
 const HOMEPAGE = "https://github.com/sudipnext/hermes-chrome-control";

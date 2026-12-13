@@ -2,23 +2,23 @@
 // hermes-chrome-mcp: the MCP server Hermes starts over stdio. stdout carries
 // MCP messages only; diagnostics go to stderr, which Hermes captures.
 //
-// Also the `hermes-chrome-control` command of a release install:
+// Also the `hermes-browser-control` command of a release install:
 //   doctor     check the install and print fixes
 //   --version  print the version
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { clientSockets } from "@hermes-chrome-control/shared/socket-path";
+import { clientSockets } from "@hermes-browser-control/shared/socket-path";
 import { BrowserRouter } from "./router.js";
 import { formatReport, runDoctor } from "./doctor.js";
 import { SERVER_VERSION, createMcpServer } from "./server.js";
 
-const USAGE = `hermes-chrome-control ${SERVER_VERSION}
+const USAGE = `hermes-browser-control ${SERVER_VERSION}
 
 Usage:
-  hermes-chrome-control doctor     check the install (node, host manifests, socket, extension, Hermes) and print fixes
-  hermes-chrome-control --version  print the version
-  hermes-chrome-control            run the MCP server on stdio (Hermes starts it this way)
+  hermes-browser-control doctor     check the install (node, host manifests, socket, extension, Hermes) and print fixes
+  hermes-browser-control --version  print the version
+  hermes-browser-control            run the MCP server on stdio (Hermes starts it this way)
 `;
 
 async function doctor(): Promise<never> {

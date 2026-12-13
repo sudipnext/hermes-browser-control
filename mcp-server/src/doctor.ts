@@ -1,14 +1,14 @@
-// `hermes-chrome-control doctor`: checks each link of the chain an install
+// `hermes-browser-control doctor`: checks each link of the chain an install
 // sets up (node, host manifests, socket, extension, Hermes MCP entry) and
 // prints what to do about the broken ones.
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BROWSER_LABELS, EXTENSION_ID, type BrowserName, GECKO_ID, NATIVE_HOST_NAME } from "@hermes-chrome-control/shared";
-import type { ClientSocket } from "@hermes-chrome-control/shared/socket-path";
+import { BROWSER_LABELS, EXTENSION_ID, type BrowserName, GECKO_ID, NATIVE_HOST_NAME } from "@hermes-browser-control/shared";
+import type { ClientSocket } from "@hermes-browser-control/shared/socket-path";
 import { BridgeError, SocketBridge, type Connector } from "./bridge.js";
 
 /** The name install.sh registers the MCP server under in Hermes. */
-export const HERMES_SERVER_NAME = "chrome-control";
+export const HERMES_SERVER_NAME = "browser-control";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -188,8 +188,9 @@ export async function checkConnections(opts: DoctorOptions): Promise<Check[]> {
   const results = await Promise.all(
     sockets.map(async (socket) => {
       let checks = await checkConnection({ ...opts, socketPath: socket.path }, socket.browser);
-      if (socket.fallback && checks[1]?.status === "fail" && /not running/.test(checks[1].detail)) {
-        const old = await checkConnection({ ...opts, socketPath: socket.fallback }, socket.browser);
+      for (const fallback of socket.fallbacks ?? []) {
+        if (checks[1]?.status !== "fail" || !/not running/.test(checks[1].detail)) break;
+        const old = await checkConnection({ ...opts, socketPath: fallback }, socket.browser);
         if (old[1]?.status === "ok") checks = old;
       }
       return { browser: socket.browser, checks };
@@ -232,7 +233,7 @@ export async function checkConnection(opts: DoctorOptions, browser: BrowserName 
       status: "fail",
       detail: `nothing listening on ${opts.socketPath}`,
       fix:
-        "open Chrome and check chrome://extensions: Hermes Chrome Control must be loaded and enabled " +
+        "open Chrome and check chrome://extensions: Hermes Browser Control must be loaded and enabled " +
         `(ID ${EXTENSION_ID}); its service worker console names the native host error`,
     },
     { name: "extension", status: "fail", detail: "not connected (the native host is not running)" },
@@ -285,7 +286,7 @@ export async function checkConnection(opts: DoctorOptions, browser: BrowserName 
   }
 }
 
-/** Looks for the `chrome-control` entry under mcp_servers in Hermes's config.yaml. */
+/** Looks for the `browser-control` entry under mcp_servers in Hermes's config.yaml. */
 export function checkHermes(opts: DoctorOptions): Check {
   const hermesHome = opts.env.HERMES_HOME || join(opts.home, ".hermes");
   const configPath = join(hermesHome, "config.yaml");

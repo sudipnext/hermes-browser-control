@@ -47,14 +47,17 @@ class FakePort implements PortLike {
   receive(m: unknown) { for (const cb of this.messageListeners) cb(m); }
 }
 
-function harness() {
+function harness(opts: { fallbackHostNames?: string[]; lastError?: () => string | undefined } = {}) {
   let now = 0;
   const timers: Array<{ cb: () => void; ms: number }> = [];
   const ports: FakePort[] = [];
+  const names: string[] = [];
   const received: unknown[] = [];
   const conn = new NativeConnection({
     hostName: "com.example.host",
-    connect: () => {
+    ...opts,
+    connect: (name) => {
+      names.push(name);
       const p = new FakePort();
       ports.push(p);
       return p;
@@ -68,7 +71,7 @@ function harness() {
     stableAfterMs: 10_000,
   });
   return {
-    conn, ports, timers, received,
+    conn, ports, timers, received, names,
     advance: (ms: number) => { now += ms; },
     fireLastTimer: () => timers[timers.length - 1]!.cb(),
   };
@@ -111,6 +114,31 @@ describe("NativeConnection", () => {
     h.advance(10_000);
     h.ports[2]!.drop();
     expect(h.timers[h.timers.length - 1]!.ms).toBe(1000);
+  });
+
+  it("tries the fallback host name at once when the first isn't installed, then backs off", () => {
+    let error: string | undefined = "Specified native messaging host not found.";
+    const h = harness({ fallbackHostNames: ["com.example.old"], lastError: () => error });
+    h.conn.start();
+    h.ports[0]!.drop();
+    expect(h.timers.at(-1)!.ms).toBe(0);
+    h.fireLastTimer();
+    expect(h.names).toEqual(["com.example.host", "com.example.old"]);
+    expect(h.conn.hostName).toBe("com.example.old");
+
+    // The old host connects, then drops for another reason: back off, keep the name.
+    error = "Native host has exited.";
+    h.ports[1]!.drop();
+    expect(h.timers.at(-1)!.ms).toBe(1000);
+    h.fireLastTimer();
+    expect(h.names.at(-1)).toBe("com.example.old");
+
+    // Neither is installed (Firefox's wording): back off, then start over from the first name.
+    error = "No such native application com.example.old";
+    h.ports[2]!.drop();
+    expect(h.timers.at(-1)!.ms).toBe(2000);
+    h.fireLastTimer();
+    expect(h.names.at(-1)).toBe("com.example.host");
   });
 
   it("stops reconnecting after stop()", () => {

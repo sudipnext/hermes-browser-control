@@ -1,7 +1,7 @@
 // Crops and scales a screenshot in the service worker. Chrome captures the
 // viewport at device pixels with no clip (a CDP clip resizes the page's view
 // while it captures); the downscale and region crop happen here instead.
-import type { ImageFormat } from "@hermes-chrome-control/shared";
+import type { ImageFormat } from "@hermes-browser-control/shared";
 
 export interface ImageJob {
   /** Base64 PNG as Chrome captured it. */

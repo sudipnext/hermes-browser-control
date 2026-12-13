@@ -13,7 +13,7 @@ import {
   type BidiLocateResult,
   type BidiSourceActions,
   type InputMode,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 
 /** Ask the native host something; rejects with a MethodError. */
 export type HostRequest = (method: string, params?: unknown, timeoutMs?: number) => Promise<unknown>;

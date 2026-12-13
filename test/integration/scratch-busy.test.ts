@@ -1,6 +1,6 @@
 import { createConnection } from "node:net";
 import { it } from "vitest";
-import { LineDecoder, encodeLine } from "@hermes-chrome-control/shared";
+import { LineDecoder, encodeLine } from "@hermes-browser-control/shared";
 import { TestBrowser } from "./harness.js";
 function request(socketPath: string, message: unknown): Promise<unknown> {
   return new Promise((res, rej) => {

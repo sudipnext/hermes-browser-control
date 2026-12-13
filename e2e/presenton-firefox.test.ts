@@ -73,8 +73,8 @@ describe.skipIf(!firefoxAvailable)(`Firefox agent flow on ${SITE}`, () => {
       args: [mcpServerEntry],
       env: {
         ...(process.env as Record<string, string>),
-        HERMES_CHROME_CONTROL_SOCKET_FIREFOX: firefox.socketPath,
-        HERMES_CHROME_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none`,
+        HERMES_BROWSER_CONTROL_SOCKET_FIREFOX: firefox.socketPath,
+        HERMES_BROWSER_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none`,
       },
       stderr: "pipe",
     });

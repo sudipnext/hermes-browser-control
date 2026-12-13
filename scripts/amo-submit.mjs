@@ -188,10 +188,10 @@ async function main() {
 
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
-  const xpi = join(outDir, `hermes-chrome-control-firefox-amo-${version}.xpi`);
-  const sourceZip = join(outDir, `hermes-chrome-control-source-${release}.zip`);
+  const xpi = join(outDir, `hermes-browser-control-firefox-amo-${version}.xpi`);
+  const sourceZip = join(outDir, `hermes-browser-control-source-${release}.zip`);
   execFileSync("zip", ["-qrX", xpi, "."], { cwd: addonDir });
-  execFileSync("git", ["archive", "--format=zip", `--prefix=hermes-chrome-control-${release}/`, "-o", sourceZip, values["source-ref"]], { cwd: repoRoot });
+  execFileSync("git", ["archive", "--format=zip", `--prefix=hermes-browser-control-${release}/`, "-o", sourceZip, values["source-ref"]], { cwd: repoRoot });
   console.log(`add-on ${xpi} (${statSync(xpi).size} bytes), source ${sourceZip} (${statSync(sourceZip).size} bytes)`);
 
   const metadata = {

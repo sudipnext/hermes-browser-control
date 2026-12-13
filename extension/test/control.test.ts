@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ErrorCodes, type Response } from "@hermes-chrome-control/shared";
+import { ErrorCodes, type Response } from "@hermes-browser-control/shared";
 import { AgentControl } from "../src/control.js";
 import { OverlayManager } from "../src/overlay-manager.js";
 

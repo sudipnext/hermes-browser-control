@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MethodError } from "@hermes-chrome-control/shared";
+import { MethodError } from "@hermes-browser-control/shared";
 import { DebuggerSessions, type DebuggeeLike, type DebuggerApi, type DetachListener } from "../src/debugger.js";
 import { imageDimensions } from "../src/image-size.js";
 

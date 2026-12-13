@@ -33,7 +33,7 @@ import {
   type ScreenshotResult,
   type ScrollParams,
   type TypeParams,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import type { DebuggerSessions } from "./debugger.js";
 import { imageDimensions } from "./image-size.js";
 import { processImage, type ImageProcessor } from "./screenshot-image.js";

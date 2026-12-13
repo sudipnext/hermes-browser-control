@@ -33,7 +33,7 @@ describe("Firefox builds", () => {
       expect(m.description.length).toBeLessThanOrEqual(132);
       expect(readFileSync(join(dist, dir, "popup.html"), "utf8")).toContain(`<title>${NAME}</title>`);
     }
-    expect(readManifest("chrome").name).toBe("Hermes Chrome Control");
+    expect(readManifest("chrome").name).toBe("Hermes Browser Control");
   });
 
   it("versions the listed build x.y.z.1 and keeps x.y.z for the self-hosted and Chrome builds", () => {
@@ -117,7 +117,7 @@ describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
     expect(zipped.browser_specific_settings.gecko).not.toHaveProperty("update_url");
     expect(zipped.version).toBe(`${version}.1`);
     expect(existsSync(plan.sourceZip)).toBe(true);
-    expect(execFileSync("unzip", ["-Z1", plan.sourceZip], { encoding: "utf8" })).toContain(`hermes-chrome-control-${version}/extension/build.mjs`);
+    expect(execFileSync("unzip", ["-Z1", plan.sourceZip], { encoding: "utf8" })).toContain(`hermes-browser-control-${version}/extension/build.mjs`);
   });
 
   it("fills the listing within AMO's limits", () => {

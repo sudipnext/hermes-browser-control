@@ -12,7 +12,7 @@
 // (a click whose handler calls alert(), say) would only return once the
 // dialog is gone, so it fails at once with DialogInterrupt instead; every
 // later command on the tab fails with dialog_open until the dialog is handled.
-import { ErrorCodes, MethodError, type DialogInfo, type DialogType } from "@hermes-chrome-control/shared";
+import { ErrorCodes, MethodError, type DialogInfo, type DialogType } from "@hermes-browser-control/shared";
 
 export const CDP_VERSION = "1.3";
 

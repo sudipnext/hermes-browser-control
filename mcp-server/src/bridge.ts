@@ -14,7 +14,7 @@ import {
   isResponse,
   type BrowserName,
   type Message,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 
 /** "Chrome extension not connected: ..." (or Firefox's). */
 export function notConnectedMessage(browser: BrowserName): string {

@@ -36,7 +36,7 @@ IMPORTANT: this add-on does nothing on its own. It needs Hermes Agent and the co
 
 curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash
 
-The installer sets up the native messaging host, registers the browser tools with Hermes, and checks that everything is connected (run "hermes-chrome-control doctor" any time). Without it the toolbar popup shows "Disconnected".
+The installer sets up the native messaging host, registers the browser tools with Hermes, and checks that everything is connected (run "hermes-browser-control doctor" any time). Without it the toolbar popup shows "Disconnected".
 
 What Hermes can do, in its own tabs:
 - open, switch, navigate and close tabs

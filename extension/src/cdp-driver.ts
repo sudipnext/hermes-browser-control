@@ -1,6 +1,6 @@
 // Chrome: page work over the DevTools protocol (chrome.debugger). Trusted
 // input, the accessibility tree, Page.captureScreenshot, JavaScript dialogs.
-import { Events, type MethodError } from "@hermes-chrome-control/shared";
+import { Events, type MethodError } from "@hermes-browser-control/shared";
 import { DebuggerSessions, DialogInterrupt, type DebuggerApi } from "./debugger.js";
 import type { Driver, DriverContext } from "./driver.js";
 import { InputController } from "./input.js";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ErrorCodes, MethodError, type DialogInfo } from "@hermes-chrome-control/shared";
+import { ErrorCodes, MethodError, type DialogInfo } from "@hermes-browser-control/shared";
 import {
   DebuggerSessions,
   DialogInterrupt,

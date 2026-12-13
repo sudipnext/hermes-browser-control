@@ -194,13 +194,13 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(install.status, install.stderr).toBe(0);
     // Synthetic input only: the host doesn't look for WebDriver BiDi (the
     // trusted mode has its own suite, firefox-trusted.test.ts).
-    await firefox.launch({ env: { HERMES_CHROME_CONTROL_BIDI: "off" } });
+    await firefox.launch({ env: { HERMES_BROWSER_CONTROL_BIDI: "off" } });
     await firefox.waitForReady();
 
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [mcpServerEntry],
-      env: { ...(process.env as Record<string, string>), HERMES_CHROME_CONTROL_SOCKET_FIREFOX: firefox.socketPath, HERMES_CHROME_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none` },
+      env: { ...(process.env as Record<string, string>), HERMES_BROWSER_CONTROL_SOCKET_FIREFOX: firefox.socketPath, HERMES_BROWSER_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none` },
       stderr: "pipe",
     });
     transport.stderr?.on("data", (d) => (stderr += d));

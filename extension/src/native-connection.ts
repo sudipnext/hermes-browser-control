@@ -1,6 +1,10 @@
 // Keeps a native messaging port to the host open, reconnecting with
 // exponential backoff whenever it drops (host not installed, host crashed,
 // host exited because another instance owns the socket, ...).
+//
+// With fallbackHostNames, a host name the browser can't find is followed at
+// once by the next one: an install from before the rename registered the
+// host as com.sudipnext.hermes_chrome_control.
 
 export interface PortLike {
   postMessage(message: unknown): void;
@@ -11,6 +15,8 @@ export interface PortLike {
 
 export interface NativeConnectionOptions {
   hostName: string;
+  /** Tried in order, without backoff, while the browser reports the host as not installed. */
+  fallbackHostNames?: string[];
   connect: (hostName: string) => PortLike;
   onMessage: (message: unknown, port: PortLike) => void;
   /** The port opened (true) or dropped (false). */
@@ -27,13 +33,23 @@ export interface NativeConnectionOptions {
   stableAfterMs?: number;
 }
 
+/**
+ * What the browser reports when no manifest for the host name is installed:
+ * Chrome "Specified native messaging host not found.", Firefox "No such
+ * native application ...".
+ */
+const HOST_NOT_FOUND = /native messaging host not found|no such native application/i;
+
 export class NativeConnection {
   private port: PortLike | null = null;
   private timer: unknown = null;
   private delayMs: number;
   private connectedAt = 0;
   private stopped = false;
-  private readonly opts: Required<Omit<NativeConnectionOptions, "lastError" | "onStateChange">> &
+  /** Index into hostNames of the name being tried. */
+  private hostIndex = 0;
+  private readonly hostNames: string[];
+  private readonly opts: Required<Omit<NativeConnectionOptions, "lastError" | "onStateChange" | "fallbackHostNames">> &
     Pick<NativeConnectionOptions, "lastError" | "onStateChange">;
 
   constructor(options: NativeConnectionOptions) {
@@ -48,6 +64,12 @@ export class NativeConnection {
       ...options,
     };
     this.delayMs = this.opts.initialDelayMs;
+    this.hostNames = [options.hostName, ...(options.fallbackHostNames ?? [])];
+  }
+
+  /** The host name of the current (or last tried) port. */
+  get hostName(): string {
+    return this.hostNames[this.hostIndex]!;
   }
 
   get connected(): boolean {
@@ -85,9 +107,10 @@ export class NativeConnection {
     this.timer = null;
     let port: PortLike;
     try {
-      port = this.opts.connect(this.opts.hostName);
+      port = this.opts.connect(this.hostName);
     } catch (err) {
       this.opts.log("connectNative threw", err);
+      if (this.tryNextHostName(err instanceof Error ? err.message : String(err))) return;
       this.scheduleReconnect();
       return;
     }
@@ -98,13 +121,32 @@ export class NativeConnection {
     port.onDisconnect.addListener(() => {
       if (this.port !== port) return;
       this.port = null;
-      this.opts.log("native host disconnected", this.opts.lastError?.());
+      const error = this.opts.lastError?.();
+      this.opts.log("native host disconnected", this.hostName, error);
       this.opts.onStateChange?.(false);
+      if (this.tryNextHostName(error)) return;
       if (this.opts.now() - this.connectedAt >= this.opts.stableAfterMs) {
         this.delayMs = this.opts.initialDelayMs;
       }
       this.scheduleReconnect();
     });
+  }
+
+  /**
+   * After the browser reported the current host name as not installed, try
+   * the next one right away. Returns false when there is none left; the next
+   * attempt then starts again from the first name.
+   */
+  private tryNextHostName(error: string | undefined): boolean {
+    if (this.stopped) return false;
+    if (error && HOST_NOT_FOUND.test(error) && this.hostIndex < this.hostNames.length - 1) {
+      this.hostIndex++;
+      this.opts.log(`trying native host ${this.hostName}`);
+      this.timer = this.opts.setTimer(() => this.connect(), 0);
+      return true;
+    }
+    if (error && HOST_NOT_FOUND.test(error)) this.hostIndex = 0;
+    return false;
   }
 
   private scheduleReconnect(): void {

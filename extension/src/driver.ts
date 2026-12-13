@@ -3,7 +3,7 @@
 // the same in every browser; a Driver does the page work:
 //   CdpDriver (Chrome): chrome.debugger / CDP, trusted input.
 //   DomDriver (Firefox): scripting.executeScript and tabs.captureVisibleTab.
-import type { BrowserName, InputMode, MethodError } from "@hermes-chrome-control/shared";
+import type { BrowserName, InputMode, MethodError } from "@hermes-browser-control/shared";
 import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import type { OverlayManager } from "./overlay-manager.js";
 import type { TabController } from "./tabs.js";

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# hermes-chrome-control installer for Linux and macOS.
+# hermes-browser-control installer for Linux and macOS.
 #
 #   curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --version v0.2.2 --yes
 #
 # Downloads the release tarball, checks it against SHA256SUMS, unpacks it into
-# ${XDG_DATA_HOME:-~/.local/share}/hermes-chrome-control/<version> (with a
+# ${XDG_DATA_HOME:-~/.local/share}/hermes-browser-control/<version> (with a
 # `current` symlink and the unpacked extension in .../extension), registers the
 # native messaging host with every Chrome, Chromium, Brave and Edge it finds,
 # registers the MCP server with Hermes, and prints the steps to load the
@@ -27,17 +27,17 @@
 #   NODE     node binary to use (default: node on PATH, else Hermes's bundled node)
 #   GH_TOKEN fallback when the release can't be downloaded anonymously: uses
 #            `gh release download` (needs the gh CLI)
-#   HERMES_CHROME_CONTROL_RELEASE_URL  base URL for the release assets
+#   HERMES_BROWSER_CONTROL_RELEASE_URL  base URL for the release assets
 #            (default https://github.com/sudipnext/hermes-chrome-control/releases)
 #
 # Written for bash 3.2 (macOS /bin/bash): no mapfile, no associative arrays.
 set -euo pipefail
 
 REPO="sudipnext/hermes-chrome-control"
-HOST_NAME="com.sudipnext.hermes_chrome_control"
+HOST_NAME="com.sudipnext.hermes_browser_control"
 EXTENSION_ID="dempbkmlkdjninmhjbdmbjpclfegjkaf"
 GECKO_ID="hermes-chrome-control@sudipnext.github.io"
-HERMES_SERVER_NAME="chrome-control"
+HERMES_SERVER_NAME="browser-control"
 MIN_NODE_MAJOR=20
 
 say() { printf '%s\n' "$*"; }
@@ -190,13 +190,13 @@ yaml_quote() {
 # The SHA256SUMS line of the release tarball: "<sha256> <file name>".
 tarball_line() {
   awk '{ name = $2; sub(/^\*/, "", name) }
-       name ~ /^hermes-chrome-control-[0-9][^\/]*\.tar\.gz$/ { print $1, name; exit }' "$1"
+       name ~ /^hermes-browser-control-[0-9][^\/]*\.tar\.gz$/ { print $1, name; exit }' "$1"
 }
 
 # The base URL of a release's assets: <releases>/download/<tag>, or
 # <releases>/latest/download without a tag.
 release_url() {
-  local base="${HERMES_CHROME_CONTROL_RELEASE_URL:-https://github.com/$REPO/releases}"
+  local base="${HERMES_BROWSER_CONTROL_RELEASE_URL:-https://github.com/$REPO/releases}"
   if [[ -n "$1" ]]; then printf '%s/download/%s' "$base" "$1"; else printf '%s/latest/download' "$base"; fi
 }
 
@@ -211,7 +211,7 @@ download_release() {
   url="$(release_url "$tag")"
   if fetch "$url/SHA256SUMS" "$dir/SHA256SUMS" 2>/dev/null; then
     line="$(tarball_line "$dir/SHA256SUMS")"
-    [[ -n "$line" ]] || die "no hermes-chrome-control tarball listed in $url/SHA256SUMS"
+    [[ -n "$line" ]] || die "no hermes-browser-control tarball listed in $url/SHA256SUMS"
     name="${line#* }"
     say "Downloading $name ..." >&2
     fetch "$url/$name" "$dir/$name" || die "download failed: $url/$name"
@@ -221,10 +221,10 @@ download_release() {
     say "Anonymous download failed; trying gh release download ..." >&2
     # shellcheck disable=SC2086
     gh release download ${tag:+"$tag"} -R "$REPO" -D "$dir" --clobber \
-      -p SHA256SUMS -p 'hermes-chrome-control-*.tar.gz' >&2 ||
+      -p SHA256SUMS -p 'hermes-browser-control-*.tar.gz' >&2 ||
       die "could not download the release (gh release download failed)"
     line="$(tarball_line "$dir/SHA256SUMS")"
-    [[ -n "$line" ]] || die "no hermes-chrome-control tarball listed in SHA256SUMS"
+    [[ -n "$line" ]] || die "no hermes-browser-control tarball listed in SHA256SUMS"
     name="${line#* }"
   else
     die "could not download $url/SHA256SUMS
@@ -352,7 +352,7 @@ main() {
 
   case "$(os_name)" in
     Linux | Darwin) ;;
-    *) die "$(os_name) is not supported yet; hermes-chrome-control installs on Linux and macOS." ;;
+    *) die "$(os_name) is not supported yet; hermes-browser-control installs on Linux and macOS." ;;
   esac
   [[ -n "${HOME:-}" ]] || die "HOME is not set"
 
@@ -370,13 +370,13 @@ main() {
 
   node_bin="$(find_node)"
   local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-  root="$data_home/hermes-chrome-control"
+  root="$data_home/hermes-browser-control"
   mcp_entry="$root/current/mcp-server.js"
 
   local browsers
   browsers="$(detect_browsers)"
 
-  say "hermes-chrome-control installer"
+  say "hermes-browser-control installer"
   say "  install dir: $root"
   say "  node:        $node_bin"
   if [[ -n "$browsers" ]]; then
@@ -432,7 +432,7 @@ main() {
   # The signed Firefox add-on, when the release has one (SHA256SUMS lists it).
   # GitHub serves .xpi assets as application/x-xpinstall, so opening the URL
   # in Firefox brings up its "Add" prompt.
-  local xpi_name="hermes-chrome-control-firefox-$version.xpi" xpi_url="" sums_file=""
+  local xpi_name="hermes-browser-control-firefox-$version.xpi" xpi_url="" sums_file=""
   if [[ -f "$tmp/SHA256SUMS" ]]; then
     sums_file="$tmp/SHA256SUMS"
   elif [[ -n "$tarball" && -f "$(dirname "$tarball")/SHA256SUMS" ]]; then
@@ -469,24 +469,24 @@ main() {
   # 3. Launchers. Chrome and Hermes start them without a login shell's PATH,
   # so they pin the node binary.
   mkdir -p "$root/bin"
-  cat >"$root/bin/hermes-chrome-control-host" <<EOF
+  cat >"$root/bin/hermes-browser-control-host" <<EOF
 #!/bin/sh
-# Written by hermes-chrome-control install.sh: the native messaging host Chrome starts.
+# Written by hermes-browser-control install.sh: the native messaging host Chrome starts.
 exec "$node_bin" "$root/current/native-host.js" "\$@"
 EOF
-  cat >"$root/bin/hermes-chrome-control" <<EOF
+  cat >"$root/bin/hermes-browser-control" <<EOF
 #!/bin/sh
-# Written by hermes-chrome-control install.sh: \`hermes-chrome-control doctor\`.
+# Written by hermes-browser-control install.sh: \`hermes-browser-control doctor\`.
 exec "$node_bin" "$root/current/mcp-server.js" "\$@"
 EOF
-  chmod 755 "$root/bin/hermes-chrome-control-host" "$root/bin/hermes-chrome-control"
+  chmod 755 "$root/bin/hermes-browser-control-host" "$root/bin/hermes-browser-control"
 
   local user_bin="$HOME/.local/bin"
   mkdir -p "$user_bin"
-  if [[ -L "$user_bin/hermes-chrome-control" || ! -e "$user_bin/hermes-chrome-control" ]]; then
-    ln -sfn "$root/bin/hermes-chrome-control" "$user_bin/hermes-chrome-control"
+  if [[ -L "$user_bin/hermes-browser-control" || ! -e "$user_bin/hermes-browser-control" ]]; then
+    ln -sfn "$root/bin/hermes-browser-control" "$user_bin/hermes-browser-control"
   else
-    warn "$user_bin/hermes-chrome-control exists and isn't ours; leaving it alone"
+    warn "$user_bin/hermes-browser-control exists and isn't ours; leaving it alone"
   fi
 
   # 4. Native messaging host manifests.
@@ -503,8 +503,8 @@ EOF
     cat >"$manifest" <<EOF
 {
   "name": "$HOST_NAME",
-  "description": "Hermes Chrome Control native messaging host",
-  "path": "$(json_escape "$root/bin/hermes-chrome-control-host")",
+  "description": "Hermes Browser Control native messaging host",
+  "path": "$(json_escape "$root/bin/hermes-browser-control-host")",
   "type": "stdio",
   "allowed_origins": ["chrome-extension://$EXTENSION_ID/"]
 }
@@ -526,8 +526,8 @@ EOF
     cat >"$manifest" <<EOF
 {
   "name": "$HOST_NAME",
-  "description": "Hermes Chrome Control native messaging host",
-  "path": "$(json_escape "$root/bin/hermes-chrome-control-host")",
+  "description": "Hermes Browser Control native messaging host",
+  "path": "$(json_escape "$root/bin/hermes-browser-control-host")",
   "type": "stdio",
   "allowed_extensions": ["$GECKO_ID"]
 }
@@ -544,7 +544,7 @@ EOF
   if [[ -n "$previous" ]]; then
     say ""
     if [[ "$previous" == "$version" ]]; then
-      say "hermes-chrome-control $version was already installed; its files and registrations are repaired."
+      say "hermes-browser-control $version was already installed; its files and registrations are repaired."
     else
       say "Updated $previous -> $version."
     fi
@@ -553,7 +553,7 @@ EOF
   else
     cat <<EOF
 
-hermes-chrome-control $version is installed. One more step, in Chrome:
+hermes-browser-control $version is installed. One more step, in Chrome:
 
   1. Open chrome://extensions
   2. Turn on "Developer mode" (switch at the top right).
@@ -599,10 +599,10 @@ pick $root/extension-firefox/manifest.json (it stays until Firefox restarts).
 EOF
   fi
   say ""
-  say "Check the setup: hermes-chrome-control doctor"
+  say "Check the setup: hermes-browser-control doctor"
   case ":$PATH:" in
     *":$user_bin:"*) ;;
-    *) say "  ($user_bin is not on your PATH; run $user_bin/hermes-chrome-control doctor)" ;;
+    *) say "  ($user_bin is not on your PATH; run $user_bin/hermes-browser-control doctor)" ;;
   esac
   open_extensions_page "$first_bin"
   [[ $open_xpi -eq 0 ]] || open_firefox_addon "$xpi_url"

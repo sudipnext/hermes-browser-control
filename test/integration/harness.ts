@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { LineDecoder, encodeLine } from "@hermes-chrome-control/shared";
+import { LineDecoder, encodeLine } from "@hermes-browser-control/shared";
 
 export const repoRoot = resolve(import.meta.dirname, "../..");
 export const chromePath =
@@ -91,17 +91,17 @@ export class TestBrowser {
   }
 
   /**
-   * defaultSocket: don't set HERMES_CHROME_CONTROL_SOCKET, so the host picks
+   * defaultSocket: don't set HERMES_BROWSER_CONTROL_SOCKET, so the host picks
    * its socket path itself (the constructor's socketPath must match it).
    */
   launch(extraArgs: string[] = [], opts: { extensionDir?: string; env?: NodeJS.ProcessEnv; defaultSocket?: boolean } = {}): void {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...opts.env,
-      HERMES_CHROME_CONTROL_SOCKET: this.socketPath,
-      HERMES_CHROME_CONTROL_LOG: this.logPath,
+      HERMES_BROWSER_CONTROL_SOCKET: this.socketPath,
+      HERMES_BROWSER_CONTROL_LOG: this.logPath,
     };
-    if (opts.defaultSocket) delete env.HERMES_CHROME_CONTROL_SOCKET;
+    if (opts.defaultSocket) delete env.HERMES_BROWSER_CONTROL_SOCKET;
     this.chrome = spawn(
       chromePath,
       [

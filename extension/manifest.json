@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Hermes Chrome Control",
+  "name": "Hermes Browser Control",
   "version": "0.2.2",
   "description": "Lets Hermes drive this browser: tabs in the \"Hermes\" tab group only.",
   "minimum_chrome_version": "116",
@@ -14,7 +14,7 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "Hermes Chrome Control",
+    "default_title": "Hermes Browser Control",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"

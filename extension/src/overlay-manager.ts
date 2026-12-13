@@ -11,7 +11,7 @@ import {
   type OverlayStateMessage,
   type OverlayVisibilityMessage,
   type PointerMessage,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 
 export interface OverlayApi {
   /** Run the overlay content script in the tab's top frame. */

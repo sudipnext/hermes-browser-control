@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { NATIVE_HOST_NAME } from "@hermes-chrome-control/shared";
+import { NATIVE_HOST_NAME } from "@hermes-browser-control/shared";
 import { TestBrowser, chromeAvailable, repoRoot, runInstall, socketRequest, waitFor } from "./harness.js";
 
 const manifest = JSON.parse(readFileSync(join(repoRoot, "extension/manifest.json"), "utf8"));
@@ -52,6 +52,6 @@ describe.skipIf(!chromeAvailable)("extension ⇄ native host round trip", () => 
       expect(result.status, result.stderr).toBe(0);
     }
     expect(existsSync(join(hostsDir, `${NATIVE_HOST_NAME}.json`))).toBe(false);
-    expect(existsSync(join(hostsDir, "hermes-chrome-control-host"))).toBe(false);
+    expect(existsSync(join(hostsDir, "hermes-browser-control-host"))).toBe(false);
   });
 });

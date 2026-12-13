@@ -14,7 +14,7 @@ import {
   errorResponse,
   isRequest,
   type Response,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 
 /** Methods that never touch a page: not held by Pause or failed by Stop. */
 const EXEMPT = new Set<string>([Methods.Ping]);

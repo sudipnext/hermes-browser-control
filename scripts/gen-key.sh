@@ -31,7 +31,7 @@ if [[ "${1:-}" == "--id" ]]; then
   exit 0
 fi
 
-pem="${1:-${XDG_CONFIG_HOME:-$HOME/.config}/hermes-chrome-control/extension-key.pem}"
+pem="${1:-${XDG_CONFIG_HOME:-$HOME/.config}/hermes-browser-control/extension-key.pem}"
 if [[ -e "$pem" ]]; then
   echo "refusing to overwrite $pem" >&2
   exit 1

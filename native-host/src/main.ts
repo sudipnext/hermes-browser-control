@@ -3,8 +3,9 @@
 // chrome.runtime.connectNative(); it lives as long as that port.
 //
 // stdout carries native messaging frames only. Everything else goes to the log
-// file (HERMES_CHROME_CONTROL_LOG, default ~/.local/state/hermes-chrome-control/native-host.log).
-import { hostSockets } from "@hermes-chrome-control/shared/socket-path";
+// file (HERMES_BROWSER_CONTROL_LOG, default ~/.local/state/hermes-browser-control/native-host.log;
+// HERMES_CHROME_CONTROL_LOG still works).
+import { hostSockets } from "@hermes-browser-control/shared/socket-path";
 import { browserFromLaunch } from "./browser.js";
 import { TrustedInput } from "./bidi.js";
 import { startHost } from "./host.js";

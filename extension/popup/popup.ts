@@ -15,7 +15,7 @@ import {
   type ControlAction,
   type ControlMessage,
   type ControlStatus,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $<HTMLElement>("status");

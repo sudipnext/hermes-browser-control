@@ -128,7 +128,7 @@ describe.skipIf(!chromeAvailable)("Allow all sites against Chrome", () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [mcpServerEntry],
-      env: { ...(process.env as Record<string, string>), HERMES_CHROME_CONTROL_SOCKET: browser.socketPath },
+      env: { ...(process.env as Record<string, string>), HERMES_BROWSER_CONTROL_SOCKET: browser.socketPath },
       stderr: "pipe",
     });
     transport.stderr?.on("data", (d) => (serverStderr += d));

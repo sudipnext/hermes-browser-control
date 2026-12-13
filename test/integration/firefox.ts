@@ -207,11 +207,11 @@ export class TestFirefox {
       ...opts.env,
       HOME: this.homeDir,
       MOZ_HEADLESS: "1",
-      HERMES_CHROME_CONTROL_SOCKET_FIREFOX: this.socketPath,
-      HERMES_CHROME_CONTROL_LOG: this.logPath,
+      HERMES_BROWSER_CONTROL_SOCKET_FIREFOX: this.socketPath,
+      HERMES_BROWSER_CONTROL_LOG: this.logPath,
     };
-    delete env.HERMES_CHROME_CONTROL_SOCKET;
-    if (opts.defaultSocket) delete env.HERMES_CHROME_CONTROL_SOCKET_FIREFOX;
+    delete env.HERMES_BROWSER_CONTROL_SOCKET;
+    if (opts.defaultSocket) delete env.HERMES_BROWSER_CONTROL_SOCKET_FIREFOX;
     this.process = spawn(
       firefoxPath,
       ["--headless", "--no-remote", "--profile", this.profileDir, "--remote-debugging-port", "0", "--window-size", "1280,800", ...(opts.args ?? []), "about:blank"],

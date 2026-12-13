@@ -23,7 +23,7 @@ import {
   BROWSERS,
   BROWSER_LABELS,
   type BrowserName,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import { BridgeError, SocketBridge } from "./bridge.js";
 import { BrowserRouter } from "./router.js";
 

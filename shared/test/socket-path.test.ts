@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultSocketPath, nodeSocketPathSystem, runtimeDir, type SocketPathSystem } from "../src/socket-path.js";
+import { clientSockets, defaultSocketPath, hostSockets, nodeSocketPathSystem, runtimeDir, type SocketPathSystem } from "../src/socket-path.js";
 
 type Stat = ReturnType<SocketPathSystem["stat"]>;
 const dir = (uid: number, mode: number): Stat => ({ isDirectory: () => true, uid, mode: 0o040000 | mode });
@@ -20,9 +20,9 @@ function system(paths: Record<string, Stat>, uid: number | null = 1000) {
 }
 
 describe("defaultSocketPath", () => {
-  it("prefers HERMES_CHROME_CONTROL_SOCKET over everything", () => {
+  it("prefers HERMES_BROWSER_CONTROL_SOCKET over everything", () => {
     const { sys } = system({ "/run/user/1000": dir(1000, 0o700) });
-    expect(defaultSocketPath({ HERMES_CHROME_CONTROL_SOCKET: "/x.sock", XDG_RUNTIME_DIR: "/xdg" }, sys)).toBe("/x.sock");
+    expect(defaultSocketPath({ HERMES_BROWSER_CONTROL_SOCKET: "/x.sock", XDG_RUNTIME_DIR: "/xdg" }, sys)).toBe("/x.sock");
   });
 
   it("uses XDG_RUNTIME_DIR when set, without checking it", () => {
@@ -44,19 +44,59 @@ describe("defaultSocketPath", () => {
     ["not a directory (a symlink or file)", { "/run/user/1000": { isDirectory: () => false, uid: 1000, mode: 0o120777 } }],
   ])("falls back to a private dir in /tmp when /run/user/<uid> is %s", (_what, paths) => {
     const { sys, made } = system(paths as Record<string, Stat>);
-    expect(defaultSocketPath({}, sys)).toBe("/tmp/hermes-chrome-control-1000/hermes-chrome-control.sock");
-    expect(made).toEqual(["/tmp/hermes-chrome-control-1000"]);
+    expect(defaultSocketPath({}, sys)).toBe("/tmp/hermes-browser-control-1000/hermes-chrome-control.sock");
+    expect(made).toEqual(["/tmp/hermes-browser-control-1000"]);
   });
 
   it("skips /run/user where there is no uid", () => {
     const { sys } = system({}, null);
     expect(runtimeDir({}, sys)).toBeUndefined();
-    expect(defaultSocketPath({}, sys)).toBe("/tmp/hermes-chrome-control-user/hermes-chrome-control.sock");
+    expect(defaultSocketPath({}, sys)).toBe("/tmp/hermes-browser-control-user/hermes-chrome-control.sock");
   });
 
-  it("HERMES_CHROME_CONTROL_RUN_USER_BASE moves /run/user (tests)", () => {
+  it("HERMES_BROWSER_CONTROL_RUN_USER_BASE moves /run/user (tests)", () => {
+    const { sys } = system({ "/base/1000": dir(1000, 0o700) });
+    expect(runtimeDir({ HERMES_BROWSER_CONTROL_RUN_USER_BASE: "/base" }, sys)).toBe("/base/1000");
+  });
+
+  it("still reads the HERMES_CHROME_CONTROL_ names from before the rename", () => {
     const { sys } = system({ "/base/1000": dir(1000, 0o700) });
     expect(runtimeDir({ HERMES_CHROME_CONTROL_RUN_USER_BASE: "/base" }, sys)).toBe("/base/1000");
+    expect(defaultSocketPath({ HERMES_CHROME_CONTROL_SOCKET: "/old.sock" }, sys)).toBe("/old.sock");
+    expect(defaultSocketPath({ HERMES_BROWSER_CONTROL_SOCKET: "/new.sock", HERMES_CHROME_CONTROL_SOCKET: "/old.sock" }, sys)).toBe("/new.sock");
+  });
+});
+
+describe("hostSockets and clientSockets", () => {
+  const { sys } = system({});
+  const env = { XDG_RUNTIME_DIR: "/xdg" };
+
+  it("the host listens on the new name and answers on the names from before the rename", () => {
+    expect(hostSockets("chrome", env, sys)).toEqual({
+      path: "/xdg/hermes-browser-control-chrome.sock",
+      aliases: ["/xdg/hermes-chrome-control-chrome.sock", "/xdg/hermes-chrome-control.sock"],
+    });
+    expect(hostSockets("firefox", env, sys)).toEqual({
+      path: "/xdg/hermes-browser-control-firefox.sock",
+      aliases: ["/xdg/hermes-chrome-control-firefox.sock"],
+    });
+  });
+
+  it("the client tries the new name, then the older ones", () => {
+    expect(clientSockets(env, sys)).toEqual([
+      {
+        browser: "chrome",
+        path: "/xdg/hermes-browser-control-chrome.sock",
+        fallbacks: ["/xdg/hermes-chrome-control-chrome.sock", "/xdg/hermes-chrome-control.sock"],
+      },
+      { browser: "firefox", path: "/xdg/hermes-browser-control-firefox.sock", fallbacks: ["/xdg/hermes-chrome-control-firefox.sock"] },
+    ]);
+  });
+
+  it("explicit sockets (new or old variable names) are used alone, without aliases", () => {
+    expect(clientSockets({ ...env, HERMES_CHROME_CONTROL_SOCKET_FIREFOX: "/f.sock" }, sys)).toEqual([{ browser: "firefox", path: "/f.sock" }]);
+    expect(hostSockets("firefox", { HERMES_BROWSER_CONTROL_SOCKET_FIREFOX: "/f.sock" }, sys)).toEqual({ path: "/f.sock", aliases: [] });
+    expect(hostSockets("chrome", { HERMES_CHROME_CONTROL_SOCKET: "/c.sock" }, sys)).toEqual({ path: "/c.sock", aliases: [] });
   });
 });
 
@@ -71,7 +111,7 @@ describe("nodeSocketPathSystem", () => {
     const own = join(base, String(uid));
     nodeSocketPathSystem.mkdirPrivate(own);
     expect(statSync(own).mode & 0o777).toBe(0o700);
-    const env = { HERMES_CHROME_CONTROL_RUN_USER_BASE: base };
+    const env = { HERMES_BROWSER_CONTROL_RUN_USER_BASE: base };
     expect(defaultSocketPath(env)).toBe(join(own, "hermes-chrome-control.sock"));
     chmodSync(own, 0o770);
     expect(runtimeDir(env)).toBeUndefined();

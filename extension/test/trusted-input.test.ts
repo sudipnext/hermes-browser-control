@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ErrorCodes, HostMethods, MethodError, parseKeySequence } from "@hermes-chrome-control/shared";
+import { ErrorCodes, HostMethods, MethodError, parseKeySequence } from "@hermes-browser-control/shared";
 import { clickActions, dragActions, keyActions, scrollActions, typeActions } from "../src/bidi-actions.js";
 import { createHandlers, dispatch } from "../src/handlers.js";
 import { CHECKING_NOTE, TrustedInput } from "../src/trusted-input.js";

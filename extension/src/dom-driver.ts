@@ -68,7 +68,7 @@ import {
   type ScreenGeometry,
   type ScreenshotParams,
   type ScreenshotResult,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import { clickActions, dragActions, keyActions, moveActions, scrollActions, typeActions } from "./bidi-actions.js";
 import { buildSnapshot, findNodes, renderSnapshot, type Box, type FrameInput, type Snapshot } from "./ax-tree.js";
 import type { DomAgent } from "./dom-agent.js";

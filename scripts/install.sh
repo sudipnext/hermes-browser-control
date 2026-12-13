@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build hermes-chrome-control and register its native messaging host with
+# Build hermes-browser-control and register its native messaging host with
 # Google Chrome and Chromium for the current user.
 #
 # Usage: scripts/install.sh [--user-data-dir DIR] [--no-build] [--uninstall] [--print-config]
@@ -22,8 +22,8 @@
 # Hermes config: it prints the snippet to add to ~/.hermes/config.yaml.
 set -euo pipefail
 
-HOST_NAME="com.sudipnext.hermes_chrome_control"
-LAUNCHER_NAME="hermes-chrome-control-host"
+HOST_NAME="com.sudipnext.hermes_browser_control"
+LAUNCHER_NAME="hermes-browser-control-host"
 GECKO_ID="hermes-chrome-control@sudipnext.github.io"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mcp_entry="$repo_root/mcp-server/dist/main.js"
@@ -131,14 +131,14 @@ for dir in "${targets[@]}"; do
   # Chrome starts the host with its own environment; pin the node binary.
   cat > "$launcher" <<EOF
 #!/bin/sh
-# Written by hermes-chrome-control scripts/install.sh
+# Written by hermes-browser-control scripts/install.sh
 exec "$node_bin" "$host_entry" "\$@"
 EOF
   chmod 755 "$launcher"
   cat > "$dir/$HOST_NAME.json" <<EOF
 {
   "name": "$HOST_NAME",
-  "description": "Hermes Chrome Control native messaging host",
+  "description": "Hermes Browser Control native messaging host",
   "path": "$launcher",
   "type": "stdio",
   "allowed_origins": ["chrome-extension://$extension_id/"]
@@ -152,14 +152,14 @@ if [[ -n "$firefox_dir" ]]; then
   launcher="$firefox_dir/$LAUNCHER_NAME"
   cat > "$launcher" <<EOF
 #!/bin/sh
-# Written by hermes-chrome-control scripts/install.sh
+# Written by hermes-browser-control scripts/install.sh
 exec "$node_bin" "$host_entry" "\$@"
 EOF
   chmod 755 "$launcher"
   cat > "$firefox_dir/$HOST_NAME.json" <<EOF
 {
   "name": "$HOST_NAME",
-  "description": "Hermes Chrome Control native messaging host",
+  "description": "Hermes Browser Control native messaging host",
   "path": "$launcher",
   "type": "stdio",
   "allowed_extensions": ["$GECKO_ID"]

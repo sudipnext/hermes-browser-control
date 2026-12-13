@@ -1,13 +1,15 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { envSetting } from "@hermes-browser-control/shared";
 
 export type Logger = (...args: unknown[]) => void;
 
 export function defaultLogPath(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.HERMES_CHROME_CONTROL_LOG) return env.HERMES_CHROME_CONTROL_LOG;
+  const explicit = envSetting(env, "LOG");
+  if (explicit) return explicit;
   const stateHome = env.XDG_STATE_HOME || join(homedir(), ".local", "state");
-  return join(stateHome, "hermes-chrome-control", "native-host.log");
+  return join(stateHome, "hermes-browser-control", "native-host.log");
 }
 
 function format(arg: unknown): string {

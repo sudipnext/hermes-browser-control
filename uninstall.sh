@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# hermes-chrome-control uninstaller for Linux and macOS.
+# hermes-browser-control uninstaller for Linux and macOS.
 #
 #   curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/uninstall.sh | bash
-#   ~/.local/share/hermes-chrome-control/current/uninstall.sh
+#   ~/.local/share/hermes-browser-control/current/uninstall.sh
 #
 # Removes what install.sh set up: the native host manifests (every supported
-# browser), the install directory, the hermes-chrome-control command, and the
-# Hermes MCP entry (`hermes mcp remove chrome-control`). The extension itself
-# is removed in Chrome: chrome://extensions -> Hermes Chrome Control -> Remove.
+# browser), the install directory, the hermes-browser-control command, and the
+# Hermes MCP entry (`hermes mcp remove browser-control`). The extension itself
+# is removed in Chrome: chrome://extensions -> Hermes Browser Control -> Remove.
 #
 # Options:
 #   --no-hermes  leave the Hermes MCP entry alone
@@ -15,8 +15,8 @@
 #   -h, --help   show this help
 set -euo pipefail
 
-HOST_NAME="com.sudipnext.hermes_chrome_control"
-HERMES_SERVER_NAME="chrome-control"
+HOST_NAME="com.sudipnext.hermes_browser_control"
+HERMES_SERVER_NAME="browser-control"
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -51,10 +51,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${HOME:-}" ]] || die "HOME is not set"
-root="${XDG_DATA_HOME:-$HOME/.local/share}/hermes-chrome-control"
+root="${XDG_DATA_HOME:-$HOME/.local/share}/hermes-browser-control"
 
 if [[ $assume_yes -eq 0 ]] && (exec </dev/tty) 2>/dev/null; then
-  printf 'Uninstall hermes-chrome-control from %s? [Y/n] ' "$root" >/dev/tty
+  printf 'Uninstall hermes-browser-control from %s? [Y/n] ' "$root" >/dev/tty
   read -r answer </dev/tty || answer=""
   case "$answer" in [nN]*) die "cancelled" ;; esac
 fi
@@ -75,8 +75,8 @@ while IFS= read -r manifest; do
   say "Removed $manifest"
   dir="$(dirname "$manifest")"
   # The launcher a development install (scripts/install.sh) wrote next to it.
-  if [[ -f "$dir/hermes-chrome-control-host" ]] && grep -q "hermes-chrome-control" "$dir/hermes-chrome-control-host"; then
-    rm -f "$dir/hermes-chrome-control-host"
+  if [[ -f "$dir/hermes-browser-control-host" ]] && grep -q "hermes-browser-control" "$dir/hermes-browser-control-host"; then
+    rm -f "$dir/hermes-browser-control-host"
   fi
   rmdir "$dir" 2>/dev/null || true
 done < <(printf '%s\n' "$manifests" | awk 'NF && !seen[$0]++')
@@ -93,7 +93,7 @@ if [[ $no_hermes -eq 0 ]]; then
   fi
 fi
 
-link="$HOME/.local/bin/hermes-chrome-control"
+link="$HOME/.local/bin/hermes-browser-control"
 if [[ -L "$link" ]]; then
   case "$(readlink "$link")" in
     "$root"/*) rm -f "$link" && say "Removed $link" ;;
@@ -107,8 +107,8 @@ fi
 
 cat <<EOF
 
-hermes-chrome-control is uninstalled. Two things are left for you:
-  - In Chrome: chrome://extensions -> Hermes Chrome Control -> Remove.
+hermes-browser-control is uninstalled. Two things are left for you:
+  - In Chrome: chrome://extensions -> Hermes Browser Control -> Remove.
     In Firefox: about:addons -> Browser Control for Hermes Agent -> Remove (if you added it).
-  - Optional: the host log in ${XDG_STATE_HOME:-$HOME/.local/state}/hermes-chrome-control/.
+  - Optional: the host log in ${XDG_STATE_HOME:-$HOME/.local/state}/hermes-browser-control/.
 EOF

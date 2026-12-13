@@ -30,7 +30,7 @@ import {
   type ApprovalRequest,
   type BlockRule,
   type InterruptedByDialogResult,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import { DialogInterrupt } from "./debugger.js";
 import type { Handler } from "./handlers.js";
 

@@ -1,6 +1,6 @@
 <img src="extension/icons/icon-128.png" width="96" height="96" alt="">
 
-# hermes-chrome-control
+# hermes-browser-control
 
 Lets [Hermes](https://hermes-agent.nousresearch.com) drive your real Chrome: a
 visible pointer, screenshots, clicks, typing, scrolling and page reading, in the
@@ -24,13 +24,13 @@ curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/do
 
 It downloads the latest release, checks it against the release's `SHA256SUMS`, and:
 
-- unpacks it into `~/.local/share/hermes-chrome-control/<version>` (with a `current`
-  symlink), and the extension into `~/.local/share/hermes-chrome-control/extension`;
+- unpacks it into `~/.local/share/hermes-browser-control/<version>` (with a `current`
+  symlink), and the extension into `~/.local/share/hermes-browser-control/extension`;
 - registers the native messaging host with every Chrome, Chromium, Brave and Edge it
   finds, through a small launcher that pins the `node` it found;
-- registers the MCP server with Hermes (`hermes mcp add chrome-control ...`), or prints
+- registers the MCP server with Hermes (`hermes mcp add browser-control ...`), or prints
   the `config.yaml` snippet if `hermes` isn't on your PATH;
-- links `~/.local/bin/hermes-chrome-control` (for `doctor`), prints the Chrome steps
+- links `~/.local/bin/hermes-browser-control` (for `doctor`), prints the Chrome steps
   below, and opens `chrome://extensions`;
 - with Firefox, registers the host for it too and opens the signed add-on, so Firefox
   asks "Add Browser Control for Hermes Agent?" (see [Install in Firefox](#install-in-firefox-1-click)).
@@ -53,11 +53,11 @@ tarball installs those files instead of downloading.
 
 1. Open `chrome://extensions`.
 2. Turn on **Developer mode** (switch at the top right).
-3. Click **Load unpacked** and choose `~/.local/share/hermes-chrome-control/extension`
+3. Click **Load unpacked** and choose `~/.local/share/hermes-browser-control/extension`
    (the installer prints the full path; in the folder picker press Ctrl+L, or
    Cmd+Shift+G on macOS, and paste it).
 
-The card "Hermes Chrome Control" must show the ID `dempbkmlkdjninmhjbdmbjpclfegjkaf`.
+The card "Hermes Browser Control" must show the ID `dempbkmlkdjninmhjbdmbjpclfegjkaf`.
 
 Why Developer mode: the extension isn't on the Chrome Web Store yet, and Chrome only
 installs extensions from outside the store as an unpacked folder in Developer mode.
@@ -65,7 +65,7 @@ Developer mode lets you load extensions from a folder on your disk; it changes n
 else in Chrome. Chrome may remind you about developer-mode extensions at startup;
 that's expected.
 
-While Hermes is working in a tab, Chrome shows a **"Hermes Chrome Control started
+While Hermes is working in a tab, Chrome shows a **"Hermes Browser Control started
 debugging this browser"** banner. That's Chrome telling you an extension is using the
 debugger API, which is how this one clicks and takes screenshots. Clicking **Cancel**
 on it detaches Hermes from the tab (see Troubleshooting).
@@ -83,7 +83,7 @@ to allow it (see [Using it](#using-it)).
 ## Update
 
 Run the install command again. It prints "Updated X -> Y": click the reload icon on the
-Hermes Chrome Control card in `chrome://extensions` (or restart Chrome). The extension
+Hermes Browser Control card in `chrome://extensions` (or restart Chrome). The extension
 folder stays the same, so there's nothing to load again. Until you reload, `doctor`
 warns that the connected extension is older than the installed files. Firefox updates
 the signed add-on by itself from the latest release (about:addons → gear menu → *Check
@@ -96,18 +96,18 @@ older one.
 curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/uninstall.sh | bash
 ```
 
-(or `~/.local/share/hermes-chrome-control/current/uninstall.sh`). It removes the host
-manifests from every browser, the install directory, the `hermes-chrome-control` link,
-and the Hermes MCP entry (`hermes mcp remove chrome-control`; `--no-hermes` skips that).
-Then remove the extension in `chrome://extensions` → Hermes Chrome Control → **Remove**.
-The host log in `~/.local/state/hermes-chrome-control/` is left for you to delete.
+(or `~/.local/share/hermes-browser-control/current/uninstall.sh`). It removes the host
+manifests from every browser, the install directory, the `hermes-browser-control` link,
+and the Hermes MCP entry (`hermes mcp remove browser-control`; `--no-hermes` skips that).
+Then remove the extension in `chrome://extensions` → Hermes Browser Control → **Remove**.
+The host log in `~/.local/state/hermes-browser-control/` is left for you to delete.
 
 ## Troubleshooting
 
 Start with the doctor:
 
 ```sh
-hermes-chrome-control doctor
+hermes-browser-control doctor
 ```
 
 It checks node, the host manifest for each browser, whether the native host's socket
@@ -116,9 +116,9 @@ for each failure:
 
 ```
 ✓ node: v22.12.0 (/usr/bin/node)
-✓ host manifest (Google Chrome): ~/.config/google-chrome/NativeMessagingHosts/com.sudipnext.hermes_chrome_control.json
-✗ socket: nothing listening on /run/user/1000/hermes-chrome-control-chrome.sock
-    fix: open Chrome and check chrome://extensions: Hermes Chrome Control must be loaded and enabled ...
+✓ host manifest (Google Chrome): ~/.config/google-chrome/NativeMessagingHosts/com.sudipnext.hermes_browser_control.json
+✗ socket: nothing listening on /run/user/1000/hermes-browser-control-chrome.sock
+    fix: open Chrome and check chrome://extensions: Hermes Browser Control must be loaded and enabled ...
 ```
 
 - **"Chrome extension not connected"** from every tool, or the toolbar badge shows
@@ -129,18 +129,18 @@ for each failure:
     directory exists). Snap and Flatpak browsers use their own config directories and
     aren't covered.
   - *Native host has exited*: the launcher failed; check
-    `~/.local/state/hermes-chrome-control/native-host.log`, and re-run the installer if
+    `~/.local/state/hermes-browser-control/native-host.log`, and re-run the installer if
     you removed or upgraded the node it pinned.
   - Then reload the extension or restart Chrome.
 - **ID mismatch** (*Access to the specified native messaging host is forbidden*, or the
   extension card shows an ID other than `dempbkmlkdjninmhjbdmbjpclfegjkaf`). The host
   manifest only allows that ID. Load unpacked from
-  `~/.local/share/hermes-chrome-control/extension` (whose `manifest.json` carries the
+  `~/.local/share/hermes-browser-control/extension` (whose `manifest.json` carries the
   `key`) and remove any other copy of the extension.
 - **Clicked Cancel on Chrome's debugging banner.** That detaches Hermes; the agent's next
   call on that tab fails with `debugger_canceled` and asks you before retrying. The call
   after that reattaches (the banner shows again).
-- **`hermes mcp test chrome-control` fails to connect.** Re-run the installer; the
+- **`hermes mcp test browser-control` fails to connect.** Re-run the installer; the
   doctor's *hermes mcp* line shows the exact `hermes mcp add` command.
 - **A tool returns `page_unresponsive`.** The page's renderer doesn't answer: either a
   navigation never committed (the extension already tried stopping it), or a script is
@@ -160,25 +160,25 @@ Hermes ⇄ stdio MCP ⇄ mcp-server ⇄ unix socket (0600) ⇄ native-host ⇄ n
 | Extension (Manifest V3) | `extension/` | Attaches `chrome.debugger` to tabs in the "Hermes" tab group, dispatches input and screenshots over CDP, draws the pointer and the control bar |
 | Native messaging host | `native-host/` | Started by Chrome; relays messages between the extension and a unix socket under `$XDG_RUNTIME_DIR` |
 | MCP server | `mcp-server/` | Started by Hermes over stdio; exposes the browser tools and talks to the native host over the socket |
-| Installers | `install.sh`, `uninstall.sh` | Install a GitHub release: native host manifests, launchers, Hermes MCP entry; `hermes-chrome-control doctor` checks it |
+| Installers | `install.sh`, `uninstall.sh` | Install a GitHub release: native host manifests, launchers, Hermes MCP entry; `hermes-browser-control doctor` checks it |
 | Release | `scripts/release.mjs` | `npm run release`: the release tarball, the extension zip and `SHA256SUMS` in `dist-release/` |
 
 Why native messaging and not a localhost WebSocket: Chrome lets only the extension
 IDs listed in the host manifest talk to the host, so there is no open port and no
 pairing token.
 
-Each browser has its own socket, `hermes-chrome-control-chrome.sock` and
-`hermes-chrome-control-firefox.sock`, in `$XDG_RUNTIME_DIR`. The native host learns which
+Each browser has its own socket, `hermes-browser-control-chrome.sock` and
+`hermes-browser-control-firefox.sock`, in `$XDG_RUNTIME_DIR`. The native host learns which
 browser started it from its arguments (Firefox passes the add-on ID, Chrome the
 extension origin). For one release the Chrome host also answers on the 0.1.3 name
-`hermes-chrome-control.sock`. Chrome starts the
+`hermes-browser-control.sock`. Chrome starts the
 host with that variable set, but an MCP client may start the server without it
 (the MCP SDK's stdio transport passes only `HOME`, `PATH`, `SHELL`, `TERM`, `USER` and
 `LOGNAME` by default), so both sides fall back to `/run/user/<uid>` when it is a
 directory owned by you that only you can write to, and only then to a private
-`/tmp/hermes-chrome-control-<uid>/`. `HERMES_CHROME_CONTROL_SOCKET_CHROME` and
-`HERMES_CHROME_CONTROL_SOCKET_FIREFOX` override the paths for both sides
-(`HERMES_CHROME_CONTROL_SOCKET` still names the Chrome socket).
+`/tmp/hermes-browser-control-<uid>/`. `HERMES_BROWSER_CONTROL_SOCKET_CHROME` and
+`HERMES_BROWSER_CONTROL_SOCKET_FIREFOX` override the paths for both sides
+(`HERMES_BROWSER_CONTROL_SOCKET` still names the Chrome socket).
 
 Shared message shapes (`shared/`): request `{id, method, params}`, response
 `{id, result}` or `{id, error: {code, message}}`, event `{event, data}`. Between the
@@ -194,7 +194,7 @@ request ids so responses reach the client that asked.
   are invisible to it. Drag a tab out of the group to take it back.
 - **What you see.** A controlled tab shows the agent's pointer, a glow while a request
   runs, and a control bar at the bottom with Pause and Stop. Chrome also shows its own
-  "Hermes Chrome Control started debugging this browser" banner while attached.
+  "Hermes Browser Control started debugging this browser" banner while attached.
 - **Approval prompts.** Reading a page needs no approval. The first action (click, type,
   scroll, `js`, ...) on a new site shows a prompt in the control bar and the toolbar
   popup: **Allow once** (until Stop or the browser closes), **Always allow this site**, or
@@ -344,7 +344,7 @@ do:
 
 ```sh
 npm install && npm run release
-./install.sh --tarball dist-release/hermes-chrome-control-0.2.2.tar.gz
+./install.sh --tarball dist-release/hermes-browser-control-0.2.2.tar.gz
 ```
 
 or point Chrome and Hermes straight at the checkout's `dist/` folders with
@@ -358,7 +358,7 @@ for one browser profile directory only; the tests use this), `--print-config`,
 files and `extension/manifest.json` (`npm run release` refuses mismatched versions),
 merge, then push a tag `vX.Y.Z`. `.github/workflows/release.yml` runs the tests, builds
 the release and publishes a GitHub Release with the tarball,
-`hermes-chrome-control-extension-X.Y.Z.zip`, `install.sh`, `uninstall.sh` and
+`hermes-browser-control-extension-X.Y.Z.zip`, `install.sh`, `uninstall.sh` and
 `SHA256SUMS`; the install one-liner then picks it up from `releases/latest`. CI
 (`.github/workflows/ci.yml`) runs `npm test` with Chrome for Testing on every pull
 request and push to main.
@@ -449,7 +449,7 @@ The same tools work in Firefox 139 or newer.
 Run the installer (above) with Firefox installed. It registers the native host in
 `~/.mozilla/native-messaging-hosts/` (macOS:
 `~/Library/Application Support/Mozilla/NativeMessagingHosts/`) and opens the release's
-signed add-on, `hermes-chrome-control-firefox-<version>.xpi`, in Firefox. Click **Add**.
+signed add-on, `hermes-browser-control-firefox-<version>.xpi`, in Firefox. Click **Add**.
 If no prompt appears (Firefox wasn't running, or `--no-open`), open the link the
 installer prints, or download the `.xpi` from the
 [latest release](https://github.com/sudipnext/hermes-chrome-control/releases/latest)
@@ -494,7 +494,7 @@ The unsigned build (`extension-firefox/` in the install directory, or
   - check that the portal is there:
     `busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep WebExtensions`
   - if you clicked **Deny**, forget that answer and reload the add-on:
-    `busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore Delete ss webextensions com.sudipnext.hermes_chrome_control`
+    `busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore Delete ss webextensions com.sudipnext.hermes_browser_control`
   - `journalctl --user -b | grep -i -E "native messaging|AccessDialog"` shows the
     portal's errors ("Could not find native messaging host" means the manifest is
     missing: run the installer again).
@@ -519,7 +519,7 @@ profile's `WebDriverBiDiServer.json`, then port 9222), opens a BiDi session and 
 shows "Trusted input" or "Synthetic input", and `status` reports `inputMode` with an
 `inputNote` saying why. If BiDi isn't there or the tab can't be found, the action runs
 synthetic instead; an action that may have run partway is reported as an error, never
-sent twice. `HERMES_CHROME_CONTROL_BIDI` overrides discovery: `off`, a port, or a
+sent twice. `HERMES_BROWSER_CONTROL_BIDI` overrides discovery: `off`, a port, or a
 `ws://` URL (set it in the environment Firefox starts in).
 
 Every check still runs in the extension first: site approval, the blocklist, the

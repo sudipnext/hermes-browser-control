@@ -9,7 +9,7 @@ import {
   type Response,
   type BrowserName,
   type InputMode,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import type { InputController } from "./input.js";
 import type { PageReader } from "./page-reader.js";
 import type { PageScripts } from "./scripting.js";

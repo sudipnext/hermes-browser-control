@@ -11,7 +11,7 @@ import {
   type DialogResult,
   type EvaluateParams,
   type EvaluateResult,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import { HANDLE_DIALOG_METHOD, type DebuggerSessions } from "./debugger.js";
 import type { TabResolver } from "./input.js";
 

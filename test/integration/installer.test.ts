@@ -19,11 +19,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { EXTENSION_ID, NATIVE_HOST_NAME } from "@hermes-chrome-control/shared";
+import { EXTENSION_ID, NATIVE_HOST_NAME } from "@hermes-browser-control/shared";
 import { TestBrowser, chromeAvailable, repoRoot } from "./harness.js";
 
 const version: string = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).version;
-const tarballName = `hermes-chrome-control-${version}.tar.gz`;
+const tarballName = `hermes-browser-control-${version}.tar.gz`;
 const nodeDir = dirname(process.execPath);
 
 // What the installers run. The sandbox PATH holds only these (plus node and
@@ -84,7 +84,7 @@ function sandbox(opts: { browsers?: string[]; hermes?: boolean } = {}): Sandbox 
   return {
     home,
     bin,
-    root: join(home, ".local/share/hermes-chrome-control"),
+    root: join(home, ".local/share/hermes-browser-control"),
     hermesLog,
     run(script, args, runOpts = {}) {
       const path = [bin, ...(runOpts.withNode === false ? [] : [nodeDir]), toolbox].join(":");
@@ -133,20 +133,20 @@ function expectInstalled(box: Sandbox, browserDirs: string[]): void {
   expect(extManifest.version).toBe(version);
   expect(extManifest.key).toBeTruthy();
 
-  const launcher = join(root, "bin/hermes-chrome-control-host");
+  const launcher = join(root, "bin/hermes-browser-control-host");
   expect(statSync(launcher).mode & 0o111).not.toBe(0);
   expect(readFileSync(launcher, "utf8")).toContain(`"${join(root, "current/native-host.js")}"`);
   for (const dir of browserDirs) {
     const manifest = JSON.parse(readFileSync(manifestPath(home, dir), "utf8"));
     expect(manifest).toEqual({
       name: NATIVE_HOST_NAME,
-      description: "Hermes Chrome Control native messaging host",
+      description: "Hermes Browser Control native messaging host",
       path: launcher,
       type: "stdio",
       allowed_origins: [`chrome-extension://${EXTENSION_ID}/`],
     });
   }
-  expect(readlinkSync(join(home, ".local/bin/hermes-chrome-control"))).toBe(join(root, "bin/hermes-chrome-control"));
+  expect(readlinkSync(join(home, ".local/bin/hermes-browser-control"))).toBe(join(root, "bin/hermes-browser-control"));
 }
 
 describe("install.sh source", () => {
@@ -173,15 +173,15 @@ describe("install.sh from a local tarball", () => {
     expect(existsSync(join(box.home, ".config/microsoft-edge"))).toBe(false);
     expect(existsSync(join(box.home, ".config/chromium"))).toBe(false);
 
-    const node = readFileSync(join(box.root, "bin/hermes-chrome-control-host"), "utf8").match(/exec "([^"]+)"/)?.[1];
+    const node = readFileSync(join(box.root, "bin/hermes-browser-control-host"), "utf8").match(/exec "([^"]+)"/)?.[1];
     expect(node).toBe(process.execPath);
-    const addCall = `mcp add chrome-control --command ${process.execPath} --args ${join(box.root, "current/mcp-server.js")}`;
+    const addCall = `mcp add browser-control --command ${process.execPath} --args ${join(box.root, "current/mcp-server.js")}`;
     expect(box.hermesCalls()).toEqual([addCall]);
 
     // The doctor runs from the install and sees both manifests (no Chrome running: socket fails).
-    const doctor = spawnSync(join(box.home, ".local/bin/hermes-chrome-control"), ["doctor"], {
+    const doctor = spawnSync(join(box.home, ".local/bin/hermes-browser-control"), ["doctor"], {
       encoding: "utf8",
-      env: { HOME: box.home, PATH: "/usr/bin:/bin", HERMES_CHROME_CONTROL_SOCKET: join(work, "none.sock") },
+      env: { HOME: box.home, PATH: "/usr/bin:/bin", HERMES_BROWSER_CONTROL_SOCKET: join(work, "none.sock") },
     });
     expect(doctor.stdout).toContain("✓ host manifest (Google Chrome)");
     expect(doctor.stdout).toContain("✓ host manifest (Brave)");
@@ -198,8 +198,8 @@ describe("install.sh from a local tarball", () => {
     expect(removed.status, removed.stderr).toBe(0);
     for (const dir of browsers) expect(existsSync(manifestPath(box.home, dir))).toBe(false);
     expect(existsSync(box.root)).toBe(false);
-    expect(existsSync(join(box.home, ".local/bin/hermes-chrome-control"))).toBe(false);
-    expect(box.hermesCalls().at(-1)).toBe("mcp remove chrome-control");
+    expect(existsSync(join(box.home, ".local/bin/hermes-browser-control"))).toBe(false);
+    expect(box.hermesCalls().at(-1)).toBe("mcp remove browser-control");
     // The browsers' own directories stay.
     for (const dir of browsers) expect(existsSync(join(box.home, dir))).toBe(true);
   });
@@ -217,7 +217,7 @@ describe("install.sh from a local tarball", () => {
     expect(r.stdout).toContain("Open chrome://extensions and click Reload on the Hermes card (or restart Chrome).");
     // Not the first-install steps.
     expect(r.stdout).not.toContain("Developer mode");
-    expect(r.stdout).toContain("hermes-chrome-control doctor");
+    expect(r.stdout).toContain("hermes-browser-control doctor");
 
     const again = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open"]);
     expect(again.stdout).toContain(`${version} was already installed`);
@@ -229,7 +229,7 @@ describe("install.sh from a local tarball", () => {
     const r = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open", "--no-hermes"]);
     expect(r.status, r.stderr).toBe(0);
     expect(box.hermesCalls()).toEqual([]);
-    expect(r.stdout).toContain("mcp_servers:\n  chrome-control:");
+    expect(r.stdout).toContain("mcp_servers:\n  browser-control:");
     expect(r.stdout).toContain(`args: ["${join(box.root, "current/mcp-server.js")}"]`);
   });
 
@@ -269,7 +269,7 @@ describe("install.sh from a local tarball", () => {
     const unpacked = join(work, `unpacked-${sandboxes}`);
     mkdirSync(unpacked);
     expect(spawnSync("tar", ["-xzf", tarball(), "-C", unpacked]).status).toBe(0);
-    const r = box.run(join(unpacked, `hermes-chrome-control-${version}`, "install.sh"), ["--yes", "--no-open"]);
+    const r = box.run(join(unpacked, `hermes-browser-control-${version}`, "install.sh"), ["--yes", "--no-open"]);
     expect(r.status, r.stderr).toBe(0);
     expectInstalled(box, [".config/google-chrome"]);
   });
@@ -279,7 +279,7 @@ describe("install.sh downloading a release", () => {
   /** Lays out a fake releases site: <base>/latest/download/* and <base>/download/v<version>/*. */
   function releaseSite(corrupt = false, opts: { xpi?: boolean } = {}): string {
     const base = join(work, `site-${++sandboxes}`);
-    const xpiName = `hermes-chrome-control-firefox-${version}.xpi`;
+    const xpiName = `hermes-browser-control-firefox-${version}.xpi`;
     for (const dir of [join(base, "latest/download"), join(base, "download", `v${version}`)]) {
       mkdirSync(dir, { recursive: true });
       copyFileSync(join(releaseDir, "SHA256SUMS"), join(dir, "SHA256SUMS"));
@@ -296,12 +296,12 @@ describe("install.sh downloading a release", () => {
   it("with Firefox, registers its host and offers the signed add-on from the release", () => {
     const box = sandbox({ browsers: [".config/google-chrome", ".mozilla/firefox"] });
     const site = releaseSite(false, { xpi: true });
-    const env = { HERMES_CHROME_CONTROL_RELEASE_URL: site };
+    const env = { HERMES_BROWSER_CONTROL_RELEASE_URL: site };
     const r = box.run(installSh(), ["--yes", "--no-open"], { env });
     expect(r.status, r.stderr + r.stdout).toBe(0);
     const ffManifest = JSON.parse(readFileSync(join(box.home, ".mozilla/native-messaging-hosts", `${NATIVE_HOST_NAME}.json`), "utf8"));
     expect(ffManifest.allowed_extensions).toEqual(["hermes-chrome-control@sudipnext.github.io"]);
-    const xpiUrl = `${site}/download/v${version}/hermes-chrome-control-firefox-${version}.xpi`;
+    const xpiUrl = `${site}/download/v${version}/hermes-browser-control-firefox-${version}.xpi`;
     expect(r.stdout).toContain('click "Add" when Firefox asks');
     expect(r.stdout).toContain(xpiUrl);
     expect(r.stdout).not.toContain("Load Temporary Add-on");
@@ -317,7 +317,7 @@ describe("install.sh downloading a release", () => {
 
   it("with Firefox and no signed add-on in the release, explains the temporary add-on", () => {
     const box = sandbox({ browsers: [".config/google-chrome", ".mozilla/firefox"] });
-    const r = box.run(installSh(), ["--yes", "--no-open"], { env: { HERMES_CHROME_CONTROL_RELEASE_URL: releaseSite() } });
+    const r = box.run(installSh(), ["--yes", "--no-open"], { env: { HERMES_BROWSER_CONTROL_RELEASE_URL: releaseSite() } });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain("this release has no signed add-on");
     expect(r.stdout).toContain(join(box.root, "extension-firefox/manifest.json"));
@@ -325,7 +325,7 @@ describe("install.sh downloading a release", () => {
 
   it("downloads the latest release, checks it, and installs it (curl | bash)", () => {
     const box = sandbox();
-    const env = { HERMES_CHROME_CONTROL_RELEASE_URL: releaseSite() };
+    const env = { HERMES_BROWSER_CONTROL_RELEASE_URL: releaseSite() };
     // Piped like `curl ... | bash -s -- --yes`: the script arrives on stdin.
     const r = box.run(installSh(), ["--yes", "--no-open"], { env, input: readFileSync(installSh(), "utf8") });
     expect(r.status, r.stderr + r.stdout).toBe(0);
@@ -335,7 +335,7 @@ describe("install.sh downloading a release", () => {
 
   it("downloads a pinned --version", () => {
     const box = sandbox();
-    const env = { HERMES_CHROME_CONTROL_RELEASE_URL: releaseSite() };
+    const env = { HERMES_BROWSER_CONTROL_RELEASE_URL: releaseSite() };
     const r = box.run(installSh(), ["--version", version, "--yes", "--no-open"], { env });
     expect(r.status, r.stderr).toBe(0);
     expectInstalled(box, [".config/google-chrome"]);
@@ -343,7 +343,7 @@ describe("install.sh downloading a release", () => {
 
   it("refuses a tarball whose checksum doesn't match", () => {
     const box = sandbox();
-    const env = { HERMES_CHROME_CONTROL_RELEASE_URL: releaseSite(true) };
+    const env = { HERMES_BROWSER_CONTROL_RELEASE_URL: releaseSite(true) };
     const r = box.run(installSh(), ["--yes", "--no-open"], { env });
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain("checksum mismatch");
@@ -363,7 +363,7 @@ describe("install.sh finding node", () => {
     const r = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open"], { withNode: false });
     expect(r.status, r.stderr).toBe(0);
     const pinned = join(box.home, ".hermes/tools/node-v22.3.0-linux-x64/bin/node");
-    expect(readFileSync(join(box.root, "bin/hermes-chrome-control-host"), "utf8")).toContain(`exec "${pinned}"`);
+    expect(readFileSync(join(box.root, "bin/hermes-browser-control-host"), "utf8")).toContain(`exec "${pinned}"`);
     expect(box.hermesCalls()[0]).toContain(`--command ${pinned} `);
   });
 
@@ -393,11 +393,11 @@ describe.skipIf(!chromeAvailable)("installed release in Chrome for Testing", () 
       mkdirSync(hermesHome, { recursive: true });
       writeFileSync(
         join(hermesHome, "config.yaml"),
-        `mcp_servers:\n  chrome-control:\n    command: ${process.execPath}\n    args:\n      - ${join(box.root, "current/mcp-server.js")}\n    enabled: true\n`,
+        `mcp_servers:\n  browser-control:\n    command: ${process.execPath}\n    args:\n      - ${join(box.root, "current/mcp-server.js")}\n    enabled: true\n`,
       );
-      const doctor = spawnSync(join(box.home, ".local/bin/hermes-chrome-control"), ["doctor"], {
+      const doctor = spawnSync(join(box.home, ".local/bin/hermes-browser-control"), ["doctor"], {
         encoding: "utf8",
-        env: { HOME: box.home, PATH: "/usr/bin:/bin", HERMES_CHROME_CONTROL_SOCKET: browser.socketPath },
+        env: { HOME: box.home, PATH: "/usr/bin:/bin", HERMES_BROWSER_CONTROL_SOCKET: browser.socketPath },
       });
       expect(doctor.stdout).toContain(`✓ extension: connected, version ${version}`);
       expect(doctor.stdout).toContain("✓ hermes mcp");

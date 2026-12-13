@@ -18,7 +18,7 @@ import {
   type ReadPageFilter,
   type ReadPageParams,
   type ReadPageResult,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import {
   boxCandidates,
   buildSnapshot,

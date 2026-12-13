@@ -30,7 +30,7 @@ import {
   type OverlayStateMessage,
   type OverlayVisibilityMessage,
   type PointerMessage,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 // Inlined as markup by the build (see build.mjs).
 import ICON from "../icons/icon-16.svg";
 

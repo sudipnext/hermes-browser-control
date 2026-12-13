@@ -5,7 +5,26 @@
 //   native-host ⇄ extension                    — Chrome native messaging frames
 
 /** Name Chrome uses to find the native host manifest. */
-export const NATIVE_HOST_NAME = "com.sudipnext.hermes_chrome_control";
+export const NATIVE_HOST_NAME = "com.sudipnext.hermes_browser_control";
+
+/**
+ * The host name before the rename to Hermes Browser Control (0.2.x and
+ * older). The extension falls back to it when the new host isn't installed.
+ */
+export const LEGACY_NATIVE_HOST_NAME = "com.sudipnext.hermes_chrome_control";
+
+/** Prefix of the environment variables that configure the host and server. */
+export const ENV_PREFIX = "HERMES_BROWSER_CONTROL_";
+/** The prefix before the rename; still read when the new variable is unset. */
+export const LEGACY_ENV_PREFIX = "HERMES_CHROME_CONTROL_";
+
+/**
+ * HERMES_BROWSER_CONTROL_<suffix>, else the older
+ * HERMES_CHROME_CONTROL_<suffix>; undefined when neither is set (or empty).
+ */
+export function envSetting(env: Record<string, string | undefined>, suffix: string): string | undefined {
+  return env[ENV_PREFIX + suffix] || env[LEGACY_ENV_PREFIX + suffix] || undefined;
+}
 
 /**
  * The extension's ID, fixed by the `key` in extension/manifest.json. Host
@@ -36,12 +55,21 @@ export type InputMode = "trusted" | "synthetic";
 /**
  * The socket file name under $XDG_RUNTIME_DIR before there was one socket
  * per browser (0.1.3 and older). The Chrome host still answers on it, as an
- * alias of the Chrome socket, for one release.
+ * alias of the Chrome socket.
  */
 export const SOCKET_FILE_NAME = "hermes-chrome-control.sock";
 
 /** Socket file name under $XDG_RUNTIME_DIR for one browser's native host. */
 export function socketFileName(browser: BrowserName): string {
+  return `hermes-browser-control-${browser}.sock`;
+}
+
+/**
+ * One browser's socket file name before the rename (0.2.x). The host also
+ * answers on it, so an MCP server from before the rename still finds it, and
+ * the MCP server falls back to it to reach a host from before the rename.
+ */
+export function legacySocketFileName(browser: BrowserName): string {
   return `hermes-chrome-control-${browser}.sock`;
 }
 

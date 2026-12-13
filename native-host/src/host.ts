@@ -13,7 +13,7 @@ import {
   isResponse,
   MethodError,
   type RequestId,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import type { Logger } from "./log.js";
 import { listenUnixSocket, type ListeningSocket } from "./socket.js";
 

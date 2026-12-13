@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { ErrorCodes, LineDecoder, encodeLine, isRequest, type Request } from "@hermes-chrome-control/shared";
+import { ErrorCodes, LineDecoder, encodeLine, isRequest, type Request } from "@hermes-browser-control/shared";
 import { BridgeError, NOT_CONNECTED_MESSAGE, SocketBridge } from "../src/bridge.js";
 import { SERVER_VERSION, createMcpServer } from "../src/server.js";
 

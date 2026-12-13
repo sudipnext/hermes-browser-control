@@ -14,7 +14,7 @@ import {
   type TabIdParams,
   type TabInfo,
   type TabsListResult,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 
 // The slice of the chrome.* API this module uses, so tests can fake it.
 export interface ChromeTab {

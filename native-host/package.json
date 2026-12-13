@@ -1,17 +1,17 @@
 {
-  "name": "@hermes-chrome-control/native-host",
+  "name": "@hermes-browser-control/native-host",
   "version": "0.2.2",
   "license": "MIT",
   "private": true,
   "type": "module",
   "bin": {
-    "hermes-chrome-control-host": "dist/main.js"
+    "hermes-browser-control-host": "dist/main.js"
   },
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@hermes-chrome-control/shared": "*"
+    "@hermes-browser-control/shared": "*"
   }
 }

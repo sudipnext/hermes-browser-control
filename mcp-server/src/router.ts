@@ -3,8 +3,8 @@
 // connected browser, or with both connected the one the user touched last
 // (Chrome if neither has reported activity yet). The result then says which.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { BROWSERS, BROWSER_LABELS, ErrorCodes, Events, type BrowserName } from "@hermes-chrome-control/shared";
-import type { ClientSocket } from "@hermes-chrome-control/shared/socket-path";
+import { BROWSERS, BROWSER_LABELS, ErrorCodes, Events, type BrowserName } from "@hermes-browser-control/shared";
+import type { ClientSocket } from "@hermes-browser-control/shared/socket-path";
 import { BridgeError, SocketBridge, connectUnixSocket, type Connector, type EventListener } from "./bridge.js";
 
 export const NO_BROWSER_MESSAGE =
@@ -37,19 +37,30 @@ export class BrowserRouter {
     for (const socket of options.sockets) {
       const connect = options.connect ?? ((path: string) => connectUnixSocket(path, undefined, socket.browser));
       this.paths.set(socket.browser, socket.path);
-      // The Chrome host before 0.2.0 listens only on the old path.
-      const connector: Connector = socket.fallback
-        ? async (path) => {
-            try {
-              return await connect(path);
-            } catch (err) {
-              if (!(err instanceof BridgeError) || err.code !== ErrorCodes.ExtensionDisconnected) throw err;
-              const old = await connect(socket.fallback!);
-              this.paths.set(socket.browser, socket.fallback!);
-              return old;
+      // A host from before the rename (or a Chrome host before 0.2.0)
+      // listens only on an older path.
+      const fallbacks = socket.fallbacks ?? [];
+      const connector: Connector =
+        fallbacks.length > 0
+          ? async (path) => {
+              try {
+                return await connect(path);
+              } catch (err) {
+                if (!(err instanceof BridgeError) || err.code !== ErrorCodes.ExtensionDisconnected) throw err;
+                for (const [i, old] of fallbacks.entries()) {
+                  try {
+                    const conn = await connect(old);
+                    this.paths.set(socket.browser, old);
+                    return conn;
+                  } catch (oldErr) {
+                    const last = i === fallbacks.length - 1;
+                    if (last || !(oldErr instanceof BridgeError) || oldErr.code !== ErrorCodes.ExtensionDisconnected) throw oldErr;
+                  }
+                }
+                throw err;
+              }
             }
-          }
-        : connect;
+          : connect;
       const bridge = new SocketBridge({
         socketPath: socket.path,
         connect: connector,

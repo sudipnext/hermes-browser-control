@@ -1,4 +1,4 @@
-import { ErrorCodes, MethodError } from "@hermes-chrome-control/shared";
+import { ErrorCodes, MethodError } from "@hermes-browser-control/shared";
 import { describe, expect, it } from "vitest";
 import type { DebuggerSessions } from "../src/debugger.js";
 import { InputController } from "../src/input.js";
