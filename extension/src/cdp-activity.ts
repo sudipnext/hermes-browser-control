@@ -160,6 +160,7 @@ export class CdpActivity {
 }
 
 class CdpWatch implements SettleWatch {
+  readonly seesRequests = true;
   navigated = false;
   dialogSeen = false;
   private readonly listeners = new Set<() => void>();

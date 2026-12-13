@@ -21,7 +21,11 @@ import {
   MAX_NAVIGATION_TIMEOUT_MS,
   MAX_READ_MAX_CHARS,
   MAX_WAIT_MS,
+  DEFAULT_WAIT_FOR_TIMEOUT_MS,
+  MAX_WAIT_FOR_TIMEOUT_MS,
+  NETWORK_IDLE_MS,
   Methods,
+  parseWaitFor,
   type DialogInfo,
   type Effects,
   type GetTextResult,
@@ -809,13 +813,58 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
   );
 
   server.registerTool(
+    "wait_for",
+    {
+      description:
+        "Wait until a Hermes tab shows what you expect, returning as soon as it does: text appears or goes, a CSS " +
+        "selector or ref becomes visible or goes, the url or title matches, or the network is idle. All conditions " +
+        "given must hold at once. Use it for slow content (search results, a spinner ending, an SPA route change) " +
+        "instead of wait or repeated get_text. Text and title match visible text, case-insensitively; url is a " +
+        "substring, a glob with * over the whole URL, or /regex/. Returns what matched and elapsedMs. After " +
+        `timeoutMs (default ${DEFAULT_WAIT_FOR_TIMEOUT_MS}) it fails with wait_timeout, showing the url, title and ` +
+        "text near the expected content. Changes nothing in the page.",
+      inputSchema: {
+        text: z.string().min(1).optional().describe("Visible text that must appear"),
+        textGone: z.string().min(1).optional().describe("Visible text that must disappear (e.g. \"Loading\")"),
+        selector: z.string().min(1).optional().describe("CSS selector that must match a visible element"),
+        selectorGone: z.string().min(1).optional().describe("CSS selector that must match no visible element (a spinner)"),
+        ref: ref("Element that must be visible:", false),
+        refGone: ref("Element that must be removed or hidden:", false),
+        url: z.string().min(1).optional().describe('URL substring, glob ("*/orders/*") or /regex/ the tab must be at'),
+        title: z.string().min(1).optional().describe("Substring the page title must contain"),
+        networkIdle: z
+          .boolean()
+          .optional()
+          .describe(`true: also wait until no request was in flight for ${NETWORK_IDLE_MS} ms`),
+        timeoutMs: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_WAIT_FOR_TIMEOUT_MS)
+          .optional()
+          .describe(`Give up after this many ms (default ${DEFAULT_WAIT_FOR_TIMEOUT_MS}, at most ${MAX_WAIT_FOR_TIMEOUT_MS})`),
+        tabId: pageTabId,
+      },
+    },
+    async (args) => {
+      try {
+        parseWaitFor(args);
+      } catch (err) {
+        return fail(err);
+      }
+      const replyMs = (args.timeoutMs ?? DEFAULT_WAIT_FOR_TIMEOUT_MS) + REPLY_MARGIN_MS;
+      return call(() => bridge.request(Methods.WaitFor, args, { timeoutMs: replyMs }));
+    },
+  );
+
+  server.registerTool(
     "wait",
     {
       description:
-        `Wait a number of milliseconds (at most ${MAX_WAIT_MS}). Rarely needed: navigate and tab_create wait for ` +
-        "the load and actions wait for the page to settle (see settled in their result). If content arrives later, " +
-        "check for it with find or get_text and wait briefly (500-1000 ms) only between checks; don't add fixed " +
-        "sleeps.",
+        `Last resort: wait a fixed number of milliseconds (at most ${MAX_WAIT_MS}), only for time-based things ` +
+        "such as an animation finishing or a rate limit. Actions, navigate and tab_create already wait for the page " +
+        "to settle (see settled in their result); for content that arrives later use wait_for, which returns as " +
+        "soon as it shows up.",
       inputSchema: { ms: z.number().int().min(0).max(MAX_WAIT_MS).describe("Milliseconds to wait") },
     },
     async ({ ms }) => {

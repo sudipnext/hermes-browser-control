@@ -37,6 +37,8 @@ export interface HandlerContext {
   input?: InputHandlers;
   reader?: ReaderHandlers;
   scripts?: ScriptHandlers;
+  /** wait_for (wait-for.ts). */
+  waiter?: { waitFor(params: unknown): Promise<unknown> };
 }
 
 export function createHandlers(context: HandlerContext): Map<string, Handler> {
@@ -85,6 +87,8 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
     handlers.set(Methods.Evaluate, (p) => scripts.evaluate(p));
     handlers.set(Methods.Dialog, (p) => scripts.dialog(p));
   }
+  const waiter = context.waiter;
+  if (waiter) handlers.set(Methods.WaitFor, (p) => waiter.waitFor(p));
   return handlers;
 }
 

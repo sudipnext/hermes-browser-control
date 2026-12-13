@@ -104,6 +104,7 @@ import { getTextLimit, getTextResult, readPageText } from "./page-reader.js";
 import { evaluateResult, parseEvaluateParams, scriptThrew } from "./scripting.js";
 import { TabActivity, asDomQuiet, pageQuiet, type SettleWatch } from "./settle.js";
 import { TrustedInput } from "./trusted-input.js";
+import { pageWaitFor, type PageWaitOutcome, type PageWaitSpec } from "./wait-for.js";
 
 /** The slice of the browser.* API the DOM driver uses. */
 export interface DomDriverApi {
@@ -458,6 +459,30 @@ export class DomDriver implements Driver {
     },
     currentDialog: (tabId) => this.dialogs.get(tabId),
   };
+
+  async prepareWait(): Promise<void> {
+    if (this.blocked) throw this.blocked;
+  }
+
+  async pageWait(tabId: number, spec: PageWaitSpec, ref: string | undefined, maxMs: number): Promise<PageWaitOutcome | "gone"> {
+    let s = spec;
+    if (ref !== undefined) {
+      // stale_ref (the page navigated since read_page) and invalid_params reach the caller.
+      checkRefFormat(ref);
+      const registry = this.registries.get(tabId);
+      const entry = liveRef(registry, tabId, ref);
+      const token = await this.currentToken(tabId);
+      if (token === null || token !== registry!.document) throw navigatedError(tabId);
+      s = { ...spec, agentRef: { id: entry.key, token } };
+    }
+    try {
+      return await this.run<PageWaitOutcome>(tabId, pageWaitFor, [s, Math.round(maxMs)]);
+    } catch (err) {
+      // The document went away under the script (a navigation): the caller runs it again.
+      if (err instanceof MethodError && err.code === ErrorCodes.Internal) return "gone";
+      throw err;
+    }
+  }
 
   async afterAction(tabId: number): Promise<void> {
     // Dialogs don't block in Firefox (see the header): report the ones the action opened.

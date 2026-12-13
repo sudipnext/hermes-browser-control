@@ -524,6 +524,23 @@ export class PageReader {
     throw err;
   }
 
+  /** A remote object id for a ref's element (wait_for runs its page check on it). */
+  async refObject(tabId: number, ref: unknown): Promise<string> {
+    const resolved = await this.resolve(tabId, ref);
+    const target = { backendNodeId: resolved.backendNodeId, role: resolved.entry.role, name: resolved.entry.name };
+    let objectId: string | undefined;
+    try {
+      const reply = await this.sessions.send<{ object?: { objectId?: string } }>(tabId, "DOM.resolveNode", {
+        backendNodeId: target.backendNodeId,
+      });
+      objectId = reply?.object?.objectId;
+    } catch (err) {
+      this.staleNode(err, ref as string, target);
+    }
+    if (!objectId) throw stale(`element ${ref as string} is no longer in the page`);
+    return objectId;
+  }
+
   /**
    * Viewport point (CSS px) at the centre of a ref's element, scrolled into
    * view first unless scroll is false. The part outside the viewport is ignored.

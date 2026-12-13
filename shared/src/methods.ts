@@ -25,6 +25,7 @@ export const Methods = {
   FormInput: "page.formInput",
   Evaluate: "page.evaluate",
   Dialog: "page.dialog",
+  WaitFor: "page.waitFor",
 } as const;
 
 export interface TabInfo {

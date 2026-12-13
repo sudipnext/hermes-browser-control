@@ -87,7 +87,7 @@ describe("agent guidance", () => {
     expect(instructions).toBe(SERVER_INSTRUCTIONS);
     const words = instructions.split(/\s+/).length;
     expect(words).toBeGreaterThan(250);
-    expect(words).toBeLessThan(575);
+    expect(words).toBeLessThan(675);
     for (const rule of [
       /status first.*tabs_list.*tab_create/s,
       /"Hermes" tab group/,
@@ -140,6 +140,7 @@ describe("MCP tools", () => {
         "type",
         "key",
         "wait",
+        "wait_for",
         "read_page",
         "find",
         "get_text",
@@ -240,6 +241,7 @@ describe("MCP tools", () => {
       ["key", { keys: "Enter" }, ErrorCodes.StoppedByUser, /No keys were pressed\. Next: Don't retry/],
       ["tab_select", { tabId: 9 }, ErrorCodes.TabNotFound, /Next: Call tabs_list/],
       ["js", { code: "1" }, ErrorCodes.PageUnresponsive, /may or may not have taken effect.*Next: .*navigate/],
+      ["wait_for", { text: "Saved" }, ErrorCodes.WaitTimeout, /Nothing changed in the browser\. Next: .*wait_for/],
     ];
     for (const [tool, args, code, expected] of cases) {
       host.reply = () => ({ error: { code, message: "it went wrong" } });
@@ -249,6 +251,20 @@ describe("MCP tools", () => {
       expect(text(result)).toMatch(expected);
       expect(text(result).endsWith(` [${code}]`)).toBe(true);
     }
+  });
+
+  it("wait_for checks its conditions locally, then asks the extension with room for its timeout", async () => {
+    const { host, callTool } = await setup();
+    const none = await callTool("wait_for", { timeoutMs: 100 });
+    expect(none.isError).toBe(true);
+    expect(text(none)).toMatch(/at least one condition.*\[invalid_params\]$/);
+    expect(host.received).toHaveLength(0);
+    host.reply = () => ({ result: { tabId: 3, matched: ['text "Saved"'], elapsedMs: 120, url: "https://a.test/", title: "A" } });
+    expect(json(await callTool("wait_for", { text: "Saved", url: "*/a.test/*", timeoutMs: 20_000 }))).toMatchObject({
+      matched: ['text "Saved"'],
+      elapsedMs: 120,
+    });
+    expect(host.received.at(-1)).toMatchObject({ method: "page.waitFor", params: { text: "Saved", url: "*/a.test/*", timeoutMs: 20_000 } });
   });
 
   it("reports unexpected exceptions as internal_error with a next step", async () => {

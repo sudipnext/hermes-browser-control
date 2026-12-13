@@ -174,6 +174,8 @@ export const ErrorCodes = {
   BidiFailed: "bidi_failed",
   /** Another MCP client already holds this browser's native host socket. */
   Busy: "busy",
+  /** wait_for's conditions didn't all hold within timeoutMs. */
+  WaitTimeout: "wait_timeout",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
@@ -272,6 +274,12 @@ export const ERROR_GUIDE: Record<ErrorCode, { next: string; effect: ErrorEffect 
   timeout: {
     next: "Check the page with get_text or read_page before retrying; call status if the browser seems gone.",
     effect: "unknown",
+  },
+  wait_timeout: {
+    next:
+      "Look at the snippet: if the content is still on its way, call wait_for again with a longer timeoutMs; if the " +
+      "step that should have caused it didn't happen, redo that step instead of waiting longer.",
+    effect: "none",
   },
   not_yet_supported_in_firefox: { next: 'Do this step another way, or pass browser: "chrome".', effect: "none" },
   browser_not_connected: {
