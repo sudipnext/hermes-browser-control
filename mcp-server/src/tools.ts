@@ -44,8 +44,25 @@ const STATUS_TIMEOUT_MS = 5_000;
 const ACT_OPTIONS = { timeoutMs: APPROVAL_TIMEOUT_MS + 30_000 };
 
 function ok(value: unknown): CallToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
+  return { content: [{ type: "text", text: JSON.stringify(compactSettled(value), null, 2) }] };
 }
+
+/** An action's settled {waitedMs, reason} becomes one short string: "quiet after 212 ms". */
+export function compactSettled(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  const settled = (value as { settled?: { waitedMs?: unknown; reason?: unknown } }).settled;
+  if (!settled || typeof settled !== "object" || typeof settled.reason !== "string") return value;
+  return { ...value, settled: `${settled.reason} after ${Number(settled.waitedMs) || 0} ms` };
+}
+
+/** Optional on every action that waits for the page afterwards. */
+const settle = z
+  .boolean()
+  .optional()
+  .describe(
+    "Default true: wait until the page settles (DOM quiet, requests done, navigation loaded; capped) before " +
+      "returning. false returns right after the input.",
+  );
 
 /** The tool being called, so an error can say what didn't happen ("Nothing was clicked."). */
 const currentTool = new AsyncLocalStorage<string>();
@@ -274,6 +291,7 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
       inputSchema: {
         url: z.string().optional().describe("URL to open (http, https, file or data; a bare host gets https://). Omit for a blank tab."),
         timeoutMs,
+        settle,
       },
     },
     (args) => call(() => bridge.request(Methods.TabCreate, args, { timeoutMs: replyTimeout(args.timeoutMs) })),
@@ -318,6 +336,7 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
         action: z.enum(["back", "forward", "reload"]).optional().describe("History action instead of a URL"),
         tabId: tabId.optional().describe("Tab to navigate; defaults to the active tab of the Hermes group"),
         timeoutMs,
+        settle,
       },
     },
     (args) => call(() => bridge.request(Methods.Navigate, args, { timeoutMs: replyTimeout(args.timeoutMs) })),
@@ -512,6 +531,7 @@ function registerPageTools(server: McpServer, bridge: BrowserRouter): void {
           .union([z.string(), z.number(), z.boolean(), z.array(z.string())])
           .describe("Option value/label, true/false, or text"),
         tabId: inputTabId,
+        settle,
       },
     },
     (args) =>
@@ -631,9 +651,9 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     "click",
     {
       description:
-        `Click a point or element in a Hermes tab. ${coordsNote} Returns the CSS-pixel point clicked. Then verify ` +
-        "with the cheapest signal (get_text, find, read_page) rather than a screenshot. Avoid clicks likely to open " +
-        "an alert/confirm unless the task needs them.",
+        `Click a point or element in a Hermes tab. ${coordsNote} Returns the CSS-pixel point clicked, once the ` +
+        "page settled. Then verify with the cheapest signal (get_text, find, read_page) rather than a screenshot. " +
+        "Avoid clicks likely to open an alert/confirm unless the task needs them.",
       inputSchema: {
         x: coord("X"),
         y: coord("Y"),
@@ -643,6 +663,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         clickCount: z.number().int().min(1).max(3).optional().describe("2 = double click, 3 = triple click"),
         modifiers: z.string().optional().describe('Keys held during the click, e.g. "ctrl" or "shift+ctrl"'),
         tabId: inputTabId,
+        settle,
       },
     },
     (args) => checked(targetError(args), () => bridge.request(Methods.Click, args, ACT_OPTIONS)),
@@ -675,6 +696,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         toTarget: target("End element"),
         steps: z.number().int().min(1).max(100).optional().describe("Intermediate mouse moves (default 10)"),
         tabId: inputTabId,
+        settle,
       },
     },
     (args) =>
@@ -700,6 +722,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         deltaX: z.number().optional().describe("Horizontal scroll amount in CSS px"),
         deltaY: z.number().optional().describe("Vertical scroll amount in CSS px"),
         tabId: inputTabId,
+        settle,
       },
     },
     (args) =>
@@ -722,6 +745,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         ref: ref("Field to click and type into (optional):", false),
         target: target("Field to click and type into (optional), e.g. { label: \"Email\" },"),
         tabId: inputTabId,
+        settle,
       },
     },
     (args) =>
@@ -740,7 +764,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         '"ctrl+a", "shift+Tab", "ctrl+a Delete". Modifiers: ctrl, shift, alt, meta (cmd). Named keys: Enter, Tab, ' +
         "Escape, Backspace, Delete, Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12; or a single " +
         "character. Use type for text.",
-      inputSchema: { keys: z.string().min(1).describe("Key combos separated by spaces"), tabId: inputTabId },
+      inputSchema: { keys: z.string().min(1).describe("Key combos separated by spaces"), tabId: inputTabId, settle },
     },
     (args) => call(() => bridge.request(Methods.Key, args, ACT_OPTIONS)),
   );
@@ -750,8 +774,9 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     {
       description:
         `Wait a number of milliseconds (at most ${MAX_WAIT_MS}). Rarely needed: navigate and tab_create wait for ` +
-        "the load and actions return when done. If content arrives later, check for it with find or get_text and " +
-        "wait briefly (500-1000 ms) only between checks; don't add fixed sleeps.",
+        "the load and actions wait for the page to settle (see settled in their result). If content arrives later, " +
+        "check for it with find or get_text and wait briefly (500-1000 ms) only between checks; don't add fixed " +
+        "sleeps.",
       inputSchema: { ms: z.number().int().min(0).max(MAX_WAIT_MS).describe("Milliseconds to wait") },
     },
     async ({ ms }) => {

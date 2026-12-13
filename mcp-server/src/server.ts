@@ -23,7 +23,7 @@ Finding and acting
 - Or act by target, no read needed: click, type, form_input, scroll, drag and mouse_move take target { text, role, name, label, placeholder, selector, within, nth, exact }, e.g. click { target: { text: "Add to cart", within: "Red mug" } } or form_input { target: { label: "Email" }, value }. Several matches do nothing and return ambiguous_target with candidate refs: pick a ref or add within/nth. target_covered names what sits on top (close it first); the result names the element acted on.
 - Use x/y coordinates only from a fresh screenshot of that tab, never from memory or guesses.
 - Verify with the cheapest signal: the action's own result, then get_text or find, then read_page. Take a screenshot only for visual questions.
-- Don't add fixed sleeps. navigate, tab_create and actions return once done; if content arrives later, check for it with find or get_text and use short waits between checks.
+- Don't add fixed sleeps. navigate, tab_create and actions return once the page settled: DOM quiet, requests done, a started navigation loaded (capped at 1.5 s, 8 s with a navigation). Their result says how: settled "quiet", "navigation", "dialog", or "cap" (still busy: check with find or get_text, waiting briefly between checks).
 - Avoid steps that open an alert, confirm or prompt. If one opens, tool results say so: handle it with the dialog tool.
 
 Safety

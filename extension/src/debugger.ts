@@ -49,6 +49,16 @@ export interface DebuggerSessionsOptions {
   pageEvents?: boolean;
   /** A dialog opened (info) or closed (null) in a tab. */
   onDialog?: (tabId: number, info: DialogInfo | null) => void;
+  /**
+   * Also enable Network events and Page lifecycle events after attaching
+   * (for settling after actions), and report the main frame from
+   * Page.getFrameTree to onMainFrame.
+   */
+  activityEvents?: boolean;
+  /** Every CDP event of an attached tab. */
+  onEvent?: (tabId: number, method: string, params: Record<string, unknown>) => void;
+  /** The main frame of a tab, once known after attaching. */
+  onMainFrame?: (tabId: number, frameId: string, loaderId?: string) => void;
   /** Whether the tab is loading (chrome.tabs status); ready() only stops a navigation when it is. */
   isLoading?: (tabId: number) => Promise<boolean>;
   /** How long ready() waits for the page before stopping a pending navigation. Default 8 s. */
@@ -152,6 +162,9 @@ export class DebuggerSessions {
     } else if (method === "Page.javascriptDialogClosed") {
       this.clearDialog(tabId);
     }
+    if (this.attached.has(tabId) || this.attaching.has(tabId)) {
+      this.options.onEvent?.(tabId, method, (params ?? {}) as Record<string, unknown>);
+    }
   };
 
   constructor(
@@ -244,6 +257,21 @@ export class DebuggerSessions {
     const enable = this.api.sendCommand({ tabId }, "Page.enable").catch((err) => {
       this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
     });
+    if (this.options.activityEvents) {
+      // Same session, so these run after Page.enable; none holds the attach.
+      const target = { tabId };
+      this.api.sendCommand(target, "Page.setLifecycleEventsEnabled", { enabled: true }).catch(() => {});
+      this.api.sendCommand(target, "Network.enable").catch((err) => {
+        this.options.log?.("Network.enable failed; settling won't see requests", tabId, err);
+      });
+      this.api
+        .sendCommand(target, "Page.getFrameTree")
+        .then((tree) => {
+          const frame = (tree as { frameTree?: { frame?: { id?: string; loaderId?: string } } })?.frameTree?.frame;
+          if (frame?.id) this.options.onMainFrame?.(tabId, frame.id, frame.loaderId);
+        })
+        .catch(() => {});
+    }
     // Page.enable is renderer-side, so it waits for a pending navigation to
     // commit; don't hold the attach for it (it takes effect when it lands).
     await settlesWithin(enable, PAGE_ENABLE_WAIT_MS);

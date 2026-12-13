@@ -101,6 +101,7 @@ import {
 } from "./target.js";
 import { getTextLimit, getTextResult, readPageText } from "./page-reader.js";
 import { evaluateResult, parseEvaluateParams, scriptThrew } from "./scripting.js";
+import { TabActivity, asDomQuiet, pageQuiet, type SettleWatch } from "./settle.js";
 import { TrustedInput } from "./trusted-input.js";
 
 /** The slice of the browser.* API the DOM driver uses. */
@@ -336,6 +337,10 @@ export class DomDriver implements Driver {
   private blocked: MethodError | null = null;
   private readonly tabs: TabResolver;
   private readonly trusted: TrustedInput;
+  /** Navigation (tabs.onUpdated) and DOM quiet (pageQuiet in the isolated world), for settling after actions. */
+  private readonly activity = new TabActivity(async (tabId, quietMs, maxMs) =>
+    asDomQuiet(await this.run(tabId, pageQuiet, [quietMs, maxMs, DIALOG_EVENT])),
+  );
 
   constructor(
     private readonly api: DomDriverApi,
@@ -369,6 +374,7 @@ export class DomDriver implements Driver {
     };
     // A new document in a Hermes tab: patch its dialogs as early as we can.
     api.tabs.onUpdated?.addListener((tabId, change) => {
+      this.activity.updated(tabId, change);
       if (!this.controlled.has(tabId)) return;
       if (change.status === "loading" || change.status === "complete") void this.patchDialogs(tabId).catch(() => {});
     });
@@ -430,6 +436,10 @@ export class DomDriver implements Driver {
     await this.collectDialogs(tabId);
   }
 
+  watchSettle(tabId: number): SettleWatch {
+    return this.activity.watch(tabId);
+  }
+
   async afterAction(tabId: number): Promise<void> {
     // Dialogs don't block in Firefox (see the header): report the ones the action opened.
     await this.collectDialogs(tabId);
@@ -443,6 +453,7 @@ export class DomDriver implements Driver {
   }
 
   forget(tabId: number): void {
+    this.activity.forget(tabId);
     this.trusted.forget(tabId);
     this.controlled.delete(tabId);
     this.geometry.delete(tabId);

@@ -197,7 +197,8 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
     tabs,
     {
       beforePageWork: (tabId) => driver.beforePageWork(tabId),
-      afterAction: (tabId) => driver.afterAction(tabId),
+      afterAction: (tabId, options) => driver.afterAction(tabId, options),
+      ...(driver.watchSettle ? { watchSettle: (tabId: number) => driver.watchSettle!(tabId) } : {}),
     },
   );
   // Not supported in this browser: answer before any gate or prompt.

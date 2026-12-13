@@ -30,7 +30,9 @@ import {
   type ApprovalRequest,
   type BlockRule,
   type InterruptedByDialogResult,
+  type Settled,
 } from "@hermes-browser-control/shared";
+import { settle, type SettleWatch } from "./settle.js";
 import { DialogInterrupt } from "./debugger.js";
 import type { Handler } from "./handlers.js";
 
@@ -286,19 +288,59 @@ export interface GateTabs {
   resolveTab(tabId: unknown): Promise<{ id?: number; url?: string; pendingUrl?: string }>;
 }
 
+/** Actions that wait for the page to settle afterwards (unless called with settle: false). */
+const SETTLE_METHODS = new Set<string>([
+  Methods.Click,
+  Methods.Drag,
+  Methods.Scroll,
+  Methods.Type,
+  Methods.Key,
+  Methods.FormInput,
+  Methods.Navigate,
+  Methods.TabCreate,
+]);
+
 export interface GateOptions {
+  /**
+   * Starts watching a tab just before a settling action; the gate then waits
+   * for the page to settle (settle.ts) and adds `settled` to the result.
+   */
+  watchSettle?: (tabId: number) => SettleWatch | undefined;
   /**
    * Called after an action succeeds: a page round trip that throws
    * DialogInterrupt if the action opened a dialog (its handler ran alert(),
    * say), so the result can say so.
    */
-  afterAction?: (tabId: number) => Promise<void>;
+  afterAction?: (tabId: number, options?: { settled?: boolean }) => Promise<void>;
   /**
    * Runs before a read (except find, which only uses the stored snapshot) or
    * an approved action: makes sure the page can answer.
    */
   beforePageWork?: (tabId: number) => Promise<unknown>;
 }
+
+/** Wait for the page to settle; undefined if that failed (the action itself still happened). */
+async function settleWatch(watch: SettleWatch | undefined, kind: "action" | "load"): Promise<Settled | undefined> {
+  if (!watch) return undefined;
+  try {
+    return await settle(watch, kind);
+  } catch {
+    return undefined;
+  } finally {
+    watch.dispose();
+  }
+}
+
+function startWatch(options: GateOptions, tabId: number): SettleWatch | undefined {
+  try {
+    return options.watchSettle?.(tabId);
+  } catch {
+    return undefined;
+  }
+}
+
+const wantsSettle = (method: string, params: unknown) =>
+  SETTLE_METHODS.has(method) && (params as { settle?: unknown } | undefined)?.settle !== false;
 
 function interruptedResult(err: DialogInterrupt, done?: unknown): InterruptedByDialogResult {
   const base = done && typeof done === "object" ? (done as object) : {};
@@ -337,9 +379,15 @@ export function gateHandlers(
       const p = (params ?? {}) as { tabId?: unknown; url?: unknown; action?: unknown };
       if (gate === "open") {
         if (typeof p.url === "string") await guard.assertAllowed(p.url, "opening");
-        const result = (await handler(params)) as { tab?: { url?: string } };
+        const result = (await handler(params)) as { tab?: { id?: number; url?: string }; loaded?: boolean };
         // A redirect, or back/forward, can still land on a blocked page.
         if (result?.tab?.url) await guard.assertAllowed(result.tab.url, "the tab went to");
+        // The page loaded; give what it does next (hydration, first fetches) a moment too.
+        const tabId = result?.tab?.id;
+        if (typeof tabId === "number" && tabId >= 0 && result.loaded && wantsSettle(method, params)) {
+          const settled = await settleWatch(startWatch(options, tabId), "load");
+          if (settled) return { ...result, settled };
+        }
         return result;
       }
       const tab = await tabs.resolveTab(p.tabId);
@@ -367,15 +415,22 @@ export function gateHandlers(
         }
         let result: unknown;
         await options.beforePageWork?.(tab.id!);
+        // Watch from before the input, so a navigation or request it starts is seen.
+        const watch = wantsSettle(method, params) ? startWatch(options, tab.id!) : undefined;
         try {
           result = await handler(params);
         } catch (err) {
+          watch?.dispose();
           // The action opened a dialog: it happened, and the page now waits on the dialog.
-          if (err instanceof DialogInterrupt) return interruptedResult(err);
+          if (err instanceof DialogInterrupt) {
+            return interruptedResult(err, watch ? { settled: { waitedMs: 0, reason: "dialog" } satisfies Settled } : undefined);
+          }
           throw err;
         }
+        const settled = await settleWatch(watch, "action");
+        if (settled && result && typeof result === "object") result = { ...result, settled };
         try {
-          await options.afterAction?.(tab.id!);
+          await options.afterAction?.(tab.id!, { settled: settled !== undefined });
         } catch (err) {
           if (err instanceof DialogInterrupt) return interruptedResult(err, result);
           // The action itself succeeded; a failed probe doesn't change that.

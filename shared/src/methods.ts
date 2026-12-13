@@ -38,7 +38,7 @@ export interface TabsListResult {
   tabs: TabInfo[];
 }
 
-export interface TabCreateParams {
+export interface TabCreateParams extends SettleParams {
   url?: string;
   /** Wait at most this long for the page to load (only when url is set). */
   timeoutMs?: number;
@@ -50,7 +50,7 @@ export interface TabIdParams {
 
 export type NavigateAction = "back" | "forward" | "reload";
 
-export interface NavigateParams {
+export interface NavigateParams extends SettleParams {
   /** Defaults to the active tab of the Hermes group. */
   tabId?: number;
   url?: string;
@@ -58,7 +58,7 @@ export interface NavigateParams {
   timeoutMs?: number;
 }
 
-export interface NavigateResult {
+export interface NavigateResult extends SettledResult {
   tab: TabInfo;
   /** False if the page was still loading when timeoutMs ran out. */
   loaded: boolean;
@@ -120,6 +120,31 @@ export interface ScreenshotResult {
 
 export type MouseButton = "left" | "right" | "middle";
 
+// --- Settling after actions ------------------------------------------------------
+
+/**
+ * Why an action stopped waiting for the page: the DOM went quiet with no
+ * requests in flight, the wait hit its cap, a navigation it started finished
+ * loading (or hit the longer navigation cap), or a JavaScript dialog opened.
+ */
+export type SettleReason = "quiet" | "cap" | "navigation" | "dialog";
+
+/** How long an action waited for the page to settle afterwards, and why it stopped. */
+export interface Settled {
+  waitedMs: number;
+  reason: SettleReason;
+}
+
+/** Action params: settle false returns right after the input, without waiting for the page. */
+export interface SettleParams {
+  settle?: boolean;
+}
+
+/** Action results carry how the page settled (absent with settle: false). */
+export interface SettledResult {
+  settled?: Settled;
+}
+
 /**
  * An element described by what it shows instead of by ref: its visible text,
  * role, accessible name, label, placeholder or a CSS selector, optionally
@@ -153,7 +178,7 @@ export interface TargetSpec {
  * role, label... (scrolled into view, checked to be visible, enabled, still
  * and not covered, then its centre is used).
  */
-export interface PointParams {
+export interface PointParams extends SettleParams {
   tabId?: number;
   x?: number;
   y?: number;
@@ -169,7 +194,7 @@ export interface ClickParams extends PointParams {
   modifiers?: string;
 }
 
-export interface DragParams {
+export interface DragParams extends SettleParams {
   tabId?: number;
   fromX?: number;
   fromY?: number;
@@ -191,7 +216,7 @@ export interface ScrollParams extends PointParams {
   deltaY?: number;
 }
 
-export interface TypeParams {
+export interface TypeParams extends SettleParams {
   tabId?: number;
   text: string;
   /** Click this element first to focus it. */
@@ -209,14 +234,14 @@ export interface ActedOn {
   name?: string;
 }
 
-export interface KeyParams {
+export interface KeyParams extends SettleParams {
   tabId?: number;
   /** One or more combos separated by spaces, e.g. "ctrl+a Delete" or "shift+Tab". */
   keys: string;
 }
 
 /** Result of pointer actions: where the event landed, in CSS pixels. */
-export interface PointerResult extends ActedOn {
+export interface PointerResult extends ActedOn, SettledResult {
   tabId: number;
   x: number;
   y: number;
@@ -238,7 +263,7 @@ export interface PointerResult extends ActedOn {
   from?: ActedOn;
 }
 
-export interface InputResult extends ActedOn {
+export interface InputResult extends ActedOn, SettledResult {
   tabId: number;
   /** type with a ref or target: the CSS-pixel point clicked to focus the field. */
   x?: number;
@@ -341,7 +366,7 @@ export interface GetTextResult {
   truncated: boolean;
 }
 
-export interface FormInputParams {
+export interface FormInputParams extends SettleParams {
   tabId?: number;
   /** The control: a ref, or a target (one of the two). */
   ref?: string;
@@ -353,7 +378,7 @@ export interface FormInputParams {
   value: string | number | boolean | string[];
 }
 
-export interface FormInputResult {
+export interface FormInputResult extends SettledResult {
   tabId: number;
   ref: string;
   role?: string;
