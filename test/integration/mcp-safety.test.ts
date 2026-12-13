@@ -294,7 +294,7 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
   });
 
   it("answers a prompt() with text", async () => {
-    const asked = await call("js", { tabId, code: "window.answer = prompt('Your name?', 'nobody')" });
+    const asked = await call("js", { tabId, mode: "write", code: "window.answer = prompt('Your name?', 'nobody')" });
     expect(asked).toMatchObject({ dialog: { type: "prompt", message: "Your name?", defaultPrompt: "nobody" } });
     await call("dialog", { tabId, action: "accept", text: "Grace" });
     expect(await poll(() => cdp.evaluate(pageUrl, "window.answer"), (v) => v === "Grace", "the answer")).toBe("Grace");
