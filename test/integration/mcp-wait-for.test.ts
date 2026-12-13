@@ -90,7 +90,9 @@ describe.skipIf(!chromeAvailable)("wait_for in Chrome", () => {
   async function call(name: string, args: Record<string, unknown> = {}) {
     const result = await raw(name, args);
     if (result.isError) throw new Error(`${name} failed: ${textOf(result)}\nserver stderr:\n${serverStderr}`);
-    return JSON.parse(textOf(result));
+    // Action tools add an Effects block after the JSON one.
+    const first = result.content[0];
+    return JSON.parse(first?.type === "text" ? first.text : "");
   }
   const ref = async (name: string) => refIn(textOf(await raw("read_page", { filter: "interactive" })), name);
   /** Click without the built-in settle, so wait_for does the waiting. */
