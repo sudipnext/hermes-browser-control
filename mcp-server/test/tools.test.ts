@@ -149,7 +149,7 @@ describe("MCP tools", () => {
       ].sort(),
     );
     const navigate = tools.find((t) => t.name === "navigate")!;
-    expect(Object.keys(navigate.inputSchema.properties ?? {}).sort()).toEqual(["action", "browser", "tabId", "timeoutMs", "url"]);
+    expect(Object.keys(navigate.inputSchema.properties ?? {}).sort()).toEqual(["action", "browser", "settle", "tabId", "timeoutMs", "url"]);
     // Every browser tool takes `browser`; status and wait don't.
     for (const tool of tools) {
       const has = Object.keys(tool.inputSchema.properties ?? {}).includes("browser");
@@ -391,6 +391,18 @@ describe("MCP tools", () => {
       ["input.type", { text: "hi" }],
       ["input.key", { keys: "ctrl+a Enter", tabId: 9 }],
     ]);
+  });
+
+  it("passes settle: false through and renders settled compactly", async () => {
+    const { host, callTool } = await setup();
+    host.reply = () => ({ result: { tabId: 1, x: 5, y: 6, settled: { waitedMs: 212, reason: "quiet" } } });
+    const clicked = await callTool("click", { x: 1, y: 2, settle: false });
+    expect(host.received[0]!.params).toEqual({ x: 1, y: 2, settle: false });
+    expect(JSON.parse(text(clicked))).toEqual({ tabId: 1, x: 5, y: 6, settled: "quiet after 212 ms" });
+    for (const tool of ["click", "drag", "scroll", "type", "key", "form_input", "navigate", "tab_create"]) {
+      const { tools } = await (await setup()).client.listTools();
+      expect(Object.keys(tools.find((t) => t.name === tool)!.inputSchema.properties ?? {})).toContain("settle");
+    }
   });
 
   it("rejects bad input arguments before they reach the extension", async () => {

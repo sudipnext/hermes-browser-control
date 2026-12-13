@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ErrorCodes, Methods, MethodError, StorageKeys } from "@hermes-browser-control/shared";
 import { DialogInterrupt } from "../src/debugger.js";
 import type { Handler } from "../src/handlers.js";
+import type { SettleWatch } from "../src/settle.js";
 import { SiteGuard, gateHandlers, type StorageArea } from "../src/site-guard.js";
 
 class MemoryStorage implements StorageArea {
@@ -223,6 +224,40 @@ describe("SiteGuard", () => {
       },
     });
     await expect(quiet.get(Methods.Click)!({})).resolves.toEqual({ ran: "click", params: {} });
+  });
+
+  it("watches the page from before a settling action and reports how it settled", async () => {
+    const t = setup();
+    await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
+    const order: string[] = [];
+    const watch = (): SettleWatch => ({
+      state: () => ({ navigating: false, navigated: false, networkIdle: false, dialog: false, inFlight: 0 }),
+      onChange: () => () => {},
+      domQuiet: async () => (order.push("probe"), "quiet"),
+      dispose: () => void order.push("dispose"),
+    });
+    t.raw.set(Methods.Click, async () => (order.push("click"), { tabId: 1 }));
+    const gated = gateHandlers(t.raw, t.guard, t.tabs, {
+      watchSettle: () => (order.push("watch"), watch()),
+      afterAction: async (_tabId, options) => void order.push(`after settled=${options?.settled}`),
+    });
+    const clicked = (await gated.get(Methods.Click)!({ x: 1 })) as { settled: { reason: string; waitedMs: number } };
+    expect(clicked.settled.reason).toBe("quiet");
+    expect(order).toEqual(["watch", "click", "probe", "dispose", "after settled=true"]);
+    // settle: false skips it; js never settles.
+    order.length = 0;
+    expect(await gated.get(Methods.Click)!({ x: 1, settle: false })).toEqual({ tabId: 1 });
+    await gated.get(Methods.Evaluate)!({ code: "1" });
+    expect(order).toEqual(["click", "after settled=false", "after settled=false"]);
+    // navigate settles after its load.
+    order.length = 0;
+    t.raw.set(Methods.Navigate, async () => ({ tab: { id: 1, url: "https://example.com/" }, loaded: true }));
+    const nav = gateHandlers(t.raw, t.guard, t.tabs, { watchSettle: () => (order.push("watch"), watch()) });
+    await expect(nav.get(Methods.Navigate)!({ url: "https://example.com/" })).resolves.toMatchObject({
+      loaded: true,
+      settled: { reason: "quiet" },
+    });
+    expect(order).toEqual(["watch", "probe", "dispose"]);
   });
 
   it("turns a dialog opened by an action into a result that names it", async () => {

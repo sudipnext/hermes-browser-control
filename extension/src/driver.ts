@@ -6,6 +6,7 @@
 import type { BrowserName, InputMode, MethodError } from "@hermes-browser-control/shared";
 import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import type { OverlayManager } from "./overlay-manager.js";
+import type { SettleWatch } from "./settle.js";
 import type { TabController } from "./tabs.js";
 
 export interface DriverContext {
@@ -41,8 +42,16 @@ export interface Driver {
   isAttached(tabId: number): boolean;
   /** Before a read or an approved action: make sure the page can answer. */
   beforePageWork(tabId: number): Promise<unknown>;
-  /** After an action: throws DialogInterrupt if the action opened a dialog. */
-  afterAction(tabId: number): Promise<void>;
+  /**
+   * Start watching the tab just before an action, so the page's reaction
+   * can be waited for after it (settle.ts). Undefined: nothing to watch with.
+   */
+  watchSettle?(tabId: number): SettleWatch | undefined;
+  /**
+   * After an action: throws DialogInterrupt if the action opened a dialog.
+   * `settled`: the action already waited for the page to settle.
+   */
+  afterAction(tabId: number, options?: { settled?: boolean }): Promise<void>;
   /** The tab left the Hermes group: let go of it. */
   release(tabId: number): Promise<void>;
   /** The tab closed. */
