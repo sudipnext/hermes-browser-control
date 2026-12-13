@@ -10,7 +10,7 @@ shape. A failed tool call reads:
 For example:
 
 ```
-The refs for tab 12 are stale: the page navigated since the last read_page (now https://example.com/cart). Nothing was clicked. Next: Call find or read_page for fresh refs, then retry with the new ref. [stale_ref]
+The refs for tab 12 are stale: the page navigated since the last read_page or find (now https://example.com/cart). Nothing was clicked. Next: Call find or read_page for fresh refs, then retry with the new ref. [stale_ref]
 ```
 
 ## The parts

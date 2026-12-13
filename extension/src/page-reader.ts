@@ -26,6 +26,7 @@ import {
   type AXNode,
   type Box,
   type FrameInput,
+  type SnapNode,
   type Snapshot,
 } from "./ax-tree.js";
 import type { DebuggerSessions } from "./debugger.js";
@@ -82,6 +83,9 @@ const MAX_FRAMES = 30;
 /** Interactive nodes measured per read; beyond this they are kept unmeasured. */
 const MAX_BOXES = 3000;
 const BOX_CONCURRENCY = 25;
+/** Text fields whose placeholder find reads from the DOM, at most. */
+const MAX_PLACEHOLDERS = 200;
+const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
 
 function invalid(message: string, hint?: ErrorHint): MethodError {
   return new MethodError(ErrorCodes.InvalidParams, message, undefined, hint);
@@ -433,12 +437,44 @@ export class PageReader {
     return resolved.reResolved ? { ...at, reResolved: resolved.reResolved } : at;
   }
 
+  /**
+   * Chrome leaves a text field's placeholder out of the AX tree when a label
+   * names the field; find matches on it, so read it from the DOM.
+   */
+  private async addPlaceholders(tabId: number, snapshot: Snapshot): Promise<void> {
+    const fields: SnapNode[] = [];
+    const walk = (node: SnapNode) => {
+      if (node.backendNodeId !== undefined && node.description === undefined && FIELD_ROLES.has(node.role)) fields.push(node);
+      for (const child of node.children) walk(child);
+    };
+    for (const root of snapshot.roots) walk(root);
+    const todo = fields.slice(0, MAX_PLACEHOLDERS);
+    for (let i = 0; i < todo.length; i += BOX_CONCURRENCY) {
+      await Promise.all(
+        todo.slice(i, i + BOX_CONCURRENCY).map(async (field) => {
+          try {
+            const { node } = await this.sessions.send<{ node: { attributes?: string[] } }>(tabId, "DOM.describeNode", {
+              backendNodeId: field.backendNodeId,
+            });
+            const attrs = node.attributes ?? [];
+            const at = attrs.findIndex((a, k) => k % 2 === 0 && a === "placeholder");
+            const placeholder = at >= 0 ? attrs[at + 1]!.trim() : "";
+            if (placeholder && placeholder !== field.name) field.description = placeholder.slice(0, 200);
+          } catch (err) {
+            if (err instanceof MethodError && err.code !== ErrorCodes.Internal) throw err;
+          }
+        }),
+      );
+    }
+  }
+
   /** Ranked search over a fresh snapshot: no read_page needed first, and refs match read_page's. */
   async find(params: unknown): Promise<FindResult> {
     const p = (params ?? {}) as FindParams;
     const query = findOptions(p);
     const tabId = await this.tabId(p);
     const { snapshot, registry } = await this.snapshot(tabId);
+    if (query.query?.trim()) await this.addPlaceholders(tabId, snapshot);
     const found = findNodes(snapshot, query);
     registry.markIssued(found.matches.flatMap((m) => [m.ref, m.within].filter((r): r is string => !!r)));
     return { tabId, ...found };

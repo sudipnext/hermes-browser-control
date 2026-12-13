@@ -453,7 +453,7 @@ function textUnder(node: AXNode, byId: Map<string, AXNode>, skip: string): strin
     }
   };
   visit(node);
-  return clip(parts.join(" "), MAX_CONTAINER);
+  return clip(parts.join(" ").replace(/\s+/g, " ").trim(), MAX_CONTAINER);
 }
 
 /**

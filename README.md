@@ -295,8 +295,8 @@ tab.
 | `scroll` | `x?`, `y?` or `ref?`, `deltaX?`, `deltaY?`, `tabId?` | Mouse-wheel scroll of whatever is under the point (`deltaY > 0` scrolls down) |
 | `type` | `text`, `ref?`, `tabId?` | Insert text, clicking `ref` first if given |
 | `key` | `keys`, `tabId?` | Press combos like `Enter`, `ctrl+a`, `shift+Tab` (space-separated for several) |
-| `read_page` | `filter?` (`all` / `interactive`), `max_chars?`, `tabId?` | Accessibility tree as compact text, one node per line with role, name, value, state; controls and landmarks carry refs |
-| `find` | `query?`, `role?`, `limit?`, `tabId?` | Search the latest `read_page` snapshot by text and/or role; returns refs |
+| `read_page` | `filter?` (`all` / `interactive`), `ref?`, `viewport_only?`, `max_chars?`, `tabId?` | Accessibility tree as compact text, one node per line with role, name, value, state; controls and landmarks carry refs. `ref` limits it to one subtree; the header shows size against the caps |
+| `find` | `query?`, `role?`, `limit?`, `tabId?` | Ranked search by words and/or role, no `read_page` needed; each match has ref, role, name, `inViewport` and the `container` text that tells duplicates apart |
 | `get_text` | `max_chars?`, `tabId?` | Readable text of the page (main/article region when present) |
 | `form_input` | `ref`, `value`, `tabId?` | Set a select, checkbox, radio, input or textarea, firing input/change events |
 | `js` | `code`, `timeoutMs?`, `max_chars?`, `tabId?` | Run JavaScript in the page (promises and top-level await); returns the value as JSON |
@@ -329,11 +329,16 @@ front; `read_page` and `get_text` still work there.
 `read_page` builds its tree from `Accessibility.getFullAXTree` for the main frame and
 every same-process iframe (cross-origin iframes are marked "not expanded"), measures
 interactive nodes with `DOM.getBoxModel` to drop hidden and zero-size ones, and
-stores a per-tab ref table. Acting on a ref scrolls the element into view
+gives refs from a per-tab registry keyed by `backendNodeId` (Firefox: the page
+agent's element ids), so an element keeps its ref across `read_page` and `find`
+calls. Acting on a ref scrolls the element into view
 (`DOM.scrollIntoViewIfNeeded`) and sends the same mouse events as coordinates, at
-the centre of its box. Refs belong to the document they were read from: after a
-navigation, or once the element is removed, they fail with `stale_ref` until the
-next `read_page`.
+the centre of its box. Refs belong to the document they were read from (the main
+frame's loader id): after a navigation they fail with `stale_ref`. If the page
+re-rendered the element, the ref is matched to its replacement by role, name,
+landmark, container text and position among identical twins; only a unique match
+is used, and the result's `reResolved` says so. Otherwise it fails with
+`stale_ref`.
 
 ## Development
 

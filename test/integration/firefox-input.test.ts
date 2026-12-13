@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mcpServerEntry, sleep } from "./harness.js";
 import { TestFirefox, firefoxAvailable } from "./firefox.js";
+import { SHOP_PAGE } from "./shop-fixture.js";
 
 const INPUT_PAGE = `<!doctype html>
 <title>Input test</title>
@@ -183,6 +184,7 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
       else if (path === "/read") res.end(READ_PAGE(otherOrigin));
       else if (path === "/frame") res.end(FRAME_PAGE);
       else if (path === "/react") res.end(REACT_PAGE);
+      else if (path === "/shop") res.end(SHOP_PAGE);
       else res.end(`<!doctype html><title>Page ${path}</title><h1>${path}</h1>`);
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -317,7 +319,7 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
   it("reads the page as a compact tree with refs", async () => {
     await open("/read");
     tree = await readPage();
-    expect(tree).toMatch(new RegExp(`^Page: Read test\nURL: ${url.replace(/[.?]/g, "\\$&")}\n\\(tab ${tabId}, \\d+ refs, 1 frame\\(s\\) not expanded\\)`));
+    expect(tree).toMatch(new RegExp(`^Page: Read test\nURL: ${url.replace(/[.?]/g, "\\$&")}\n\\(tab ${tabId}, \\d+ refs, \\d+ of max 20000 chars, \\d+ elements \\(cap 20000\\), 1 frame\\(s\\) not expanded\\)`));
     expect(tree).toMatch(/navigation "Main" \[e\d+\]/);
     expect(tree).toMatch(/link "Pricing" \[e\d+\] url=http:\/\/127\.0\.0\.1:\d+\/next/);
     expect(tree).toMatch(/heading "Reading fixture" level=1/);
@@ -340,8 +342,9 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(interactive).toMatch(/button "Go"/);
     expect(interactive).not.toMatch(/Filler paragraph/);
     const cut = await readPage({ max_chars: 300 });
-    expect(cut).toMatch(/truncated/);
-    expect(cut.length).toBeLessThan(600);
+    expect(cut).toMatch(/truncated: showing .* Narrow it: filter "interactive"/);
+    // The tree (between the header and the note) stays within max_chars.
+    expect(cut.split("\n\n")[1]!.split("\n").slice(0, -1).join("\n").length).toBeLessThanOrEqual(300);
     tree = await readPage();
   });
 
@@ -369,6 +372,25 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     url = `${origin}/next`;
     await poll(async () => (await call("tabs_list", { tabId: undefined })).tabs[0].url, (u) => u === url, "the navigation");
     expect(await callError("click", { ref: pricing })).toMatch(/stale.*\[stale_ref\]/s);
+  });
+
+  it("finds without read_page, keeps refs, and re-resolves a re-rendered button", async () => {
+    await open("/shop");
+    const found = await call("find", { query: "add to cart" });
+    const carts = found.matches.filter((m: { name: string }) => m.name === "Add to cart");
+    expect(carts.map((m: { container: string }) => m.container)).toEqual(["Blue mug $12", "Red mug $9"]);
+    expect((await call("find", { query: "you@example.com" })).matches[0]).toMatchObject({ role: "textbox", name: "Email" });
+    const red = carts[1].ref;
+    expect(await readPage()).toContain(`button "Add to cart" [${red}]`);
+
+    await page("render()");
+    const clicked = await call("click", { ref: red });
+    expect(clicked.reResolved).toMatch(new RegExp(`^${red} was re-resolved: .*button "Add to cart" in "Red mug \\$9"`));
+    expect(await page("cart")).toEqual(["red"]);
+    expect((await call("click", { ref: red })).reResolved).toBeUndefined();
+
+    await page("(products.length = 0, render())");
+    expect(await callError("click", { ref: red })).toMatch(/no button "Add to cart" is on the page now\..*\[stale_ref\]/s);
   });
 
   it("updates a React-style controlled input when typing by ref", async () => {
