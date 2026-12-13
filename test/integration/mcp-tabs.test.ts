@@ -90,7 +90,11 @@ describe.skipIf(!chromeAvailable)("MCP tab tools against Chrome", () => {
   it("navigate loads a local file URL in that tab", async () => {
     const url = filePage("Two");
     const nav = await call("navigate", { tabId, url });
-    expect(nav).toEqual({ loaded: true, tab: { id: tabId, title: "Two", url, active: true } });
+    expect(nav).toEqual({
+      loaded: true,
+      tab: { id: tabId, title: "Two", url, active: true },
+      settled: expect.stringMatching(/^quiet after \d+ ms$/),
+    });
   });
 
   it("tabs_list shows the Hermes tab", async () => {

@@ -229,6 +229,7 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     const at = await centre("#btn");
     const clicked = await call("click", at);
     expect(clicked).toMatchObject({ tabId, inputMode: "synthetic" });
+    expect(clicked.settled).toMatch(/^quiet after \d+ ms$/);
     expect(clicked.x).toBeCloseTo(80, 0);
     expect(clicked.y).toBeCloseTo(40, 0);
     expect(await page("state")).toMatchObject({ clicks: 1, trusted: false });
@@ -365,8 +366,11 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
 
   it("refs go stale after navigation", async () => {
     const pricing = refOf(tree, /link "Pricing"/);
-    await call("click", { ref: pricing });
+    const clicked = await call("click", { ref: pricing });
     url = `${origin}/next`;
+    // Settling waited for the navigation the click started.
+    expect(clicked.settled).toMatch(/^navigation after \d+ ms$/);
+    expect((await call("tabs_list", { tabId: undefined })).tabs[0].url).toBe(url);
     await poll(async () => (await call("tabs_list", { tabId: undefined })).tabs[0].url, (u) => u === url, "the navigation");
     expect(await callError("click", { ref: pricing })).toMatch(/stale.*\[stale_ref\]/s);
   });
