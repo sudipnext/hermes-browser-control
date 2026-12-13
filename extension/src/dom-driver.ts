@@ -66,6 +66,8 @@ import {
   type ScreenshotParams,
   type ScreenshotResult,
   type ErrorHint,
+  OVERLAY_HOST_ATTRIBUTE,
+  type TargetSpec,
 } from "@hermes-browser-control/shared";
 import { clickActions, dragActions, keyActions, moveActions, scrollActions, typeActions } from "./bidi-actions.js";
 import { buildSnapshot, findNodes, type Box, type FrameInput, type Snapshot } from "./ax-tree.js";
@@ -85,7 +87,18 @@ import { DIALOG_EVENT, type AgentFailure, type DialogRecord, type DomFrame, type
 import type { Driver, DriverContext } from "./driver.js";
 import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import { imageDimensions } from "./image-size.js";
-import { outsideViewport, reResolvedOf, sensitiveFieldError, type TabResolver } from "./input.js";
+import { dragEnds, outsideViewport, reResolvedOf, resolvePoint, sensitiveFieldError, type TabResolver } from "./input.js";
+import type { Actionability } from "./actionability.js";
+import {
+  actedOn,
+  actionabilityError,
+  expectOne,
+  matchTarget,
+  parseTarget,
+  type Candidate,
+  type SelectorHit,
+  type TargetHit,
+} from "./target.js";
 import { getTextLimit, getTextResult, readPageText } from "./page-reader.js";
 import { evaluateResult, parseEvaluateParams, scriptThrew } from "./scripting.js";
 import { TrustedInput } from "./trusted-input.js";
@@ -195,16 +208,18 @@ const DEFAULT_DRAG_STEPS = 10;
 const MAX_DRAG_STEPS = 100;
 const MAX_TEXT_LENGTH = 100_000;
 const BUTTONS: readonly MouseButton[] = ["left", "right", "middle"];
+/** Selector matches looked at for a target. */
+const MAX_SELECTOR_HITS = 200;
 
 type AgentMethod = keyof DomAgent;
 type AgentReply = { ok: true; value: unknown } | { ok: false; failure: AgentFailure } | { missing: true };
 
-/** Runs in the isolated world: call the page agent, if this document has one. */
-function callAgent(method: string, args: unknown[]): AgentReply {
+/** Runs in the isolated world: call the page agent, if this document has one (async methods are awaited). */
+async function callAgent(method: string, args: unknown[]): Promise<AgentReply> {
   const agent = (globalThis as unknown as { __hermesDom?: Record<string, (...a: unknown[]) => unknown> }).__hermesDom;
   if (!agent) return { missing: true };
   try {
-    return { ok: true, value: agent[method]!(...args) };
+    return { ok: true, value: await agent[method]!(...args) };
   } catch (err) {
     const e = err as { hermesError?: string; message?: string } | null;
     if (e && typeof e.hermesError === "string") return { ok: false, failure: { hermesError: e.hermesError, message: String(e.message) } as AgentFailure };
@@ -778,6 +793,49 @@ export class DomDriver implements Driver {
     return { tabId, ...found };
   }
 
+  /** The one element a target describes, over a fresh snapshot (errors: target_not_found, ambiguous_target...). */
+  private async resolveTarget(tabId: number, raw: unknown, what = "target"): Promise<{ candidate: Candidate; spec: TargetSpec; token: string }> {
+    const spec = parseTarget(raw, what);
+    const { snapshot, snap, registry } = await this.snapshot(tabId);
+    let selector: SelectorHit[] | undefined;
+    if (spec.selector !== undefined) {
+      try {
+        selector = await this.agent<SelectorHit[]>(tabId, "selectorHits", spec.selector, MAX_SELECTOR_HITS);
+      } catch (err) {
+        if (err instanceof MethodError && err.code === ErrorCodes.InvalidParams) throw invalid(`${what}.selector ${err.message}`);
+        throw err;
+      }
+    }
+    const match = matchTarget(snapshot, spec, selector);
+    const shown = match.kind === "one" ? [match.candidate] : match.kind === "ambiguous" ? match.candidates : match.disabled;
+    registry.markIssued(shown.flatMap((c) => [c.ref, c.within].filter((r): r is string => !!r)));
+    return { candidate: expectOne(match, spec, what), spec, token: snap.token };
+  }
+
+  /** Resolve a target and run the actionability checks; the point is measured after scrolling. */
+  async targetPoint(
+    tabId: number,
+    raw: unknown,
+    options: { scroll?: boolean; pointer?: boolean; what?: string } = {},
+  ): Promise<TargetHit> {
+    const what = options.what ?? "target";
+    const { candidate, spec, token } = await this.resolveTarget(tabId, raw, what);
+    let result: Actionability;
+    try {
+      result = await this.agent<Actionability>(tabId, "actionable", candidate.key, token, {
+        scroll: options.scroll !== false,
+        pointer: options.pointer !== false,
+        overlayAttribute: OVERLAY_HOST_ATTRIBUTE,
+      });
+    } catch (err) {
+      if (err instanceof MethodError && err.code === ErrorCodes.StaleRef) {
+        result = { ok: false, reason: "gone", detail: "it left the page while Hermes checked it" };
+      } else throw err;
+    }
+    if (!result.ok) throw actionabilityError(candidate, spec, result, what);
+    return { x: result.x, y: result.y, ...actedOn(candidate) };
+  }
+
   async formInput(params: unknown): Promise<FormInputResult> {
     const p = (params ?? {}) as FormInputParams;
     const value = p.value as unknown;
@@ -788,6 +846,21 @@ export class DomDriver implements Driver {
       (Array.isArray(value) && value.every((v) => typeof v === "string"));
     if (!okValue) throw invalid("value must be a string, number, boolean or array of strings");
     const tabId = await this.tabId(p);
+    if ((p.ref === undefined) === (p.target === undefined)) throw invalid("pass either ref or target (one of the two)");
+    let named: { role?: string; name?: string } = {};
+    if (p.target !== undefined) {
+      const { candidate } = await this.resolveTarget(tabId, p.target);
+      if (!candidate.ref) {
+        throw invalid(`target resolved to text (${candidate.role} ${JSON.stringify(candidate.name)}), not a form control`, {
+          next: "Describe the field itself: its label, placeholder or role (textbox, combobox, checkbox...).",
+        });
+      }
+      p.ref = candidate.ref;
+      named = { role: candidate.role, name: candidate.name };
+    } else {
+      const found = typeof p.ref === "string" ? this.registries.get(tabId)?.lookup(p.ref) : undefined;
+      if (found?.kind === "live") named = { role: found.entry.role, name: found.entry.name };
+    }
     let done: { value: { value?: string | string[]; checked?: boolean }; reResolved?: string };
     try {
       done = await this.withRef(tabId, p.ref, (id, token) =>
@@ -801,7 +874,8 @@ export class DomDriver implements Driver {
     }
     return {
       tabId,
-      ref: p.ref,
+      ref: p.ref!,
+      ...named,
       ...done.value,
       inputMode: "synthetic",
       ...(done.reResolved ? { reResolved: done.reResolved } : {}),
@@ -827,23 +901,26 @@ export class DomDriver implements Driver {
     ref: unknown,
     what = "point",
     scroll = true,
-  ): Promise<{ x: number; y: number; ref?: string; reResolved?: string }> {
-    const label = what === "point" ? "" : `${what} `;
-    if (ref !== undefined) {
-      if (x !== undefined || y !== undefined) throw invalid(`pass either ${label}x/y or a ${label}ref, not both`);
-      return { ...(await this.refPoint(tabId, ref, { scroll })), ref: ref as string };
-    }
-    if (x === undefined || y === undefined) {
-      throw invalid(`pass ${label}x and ${label}y (screenshot pixels) or a ${label}ref from read_page`);
-    }
-    const sx = finite(x, `${what} x`);
-    const sy = finite(y, `${what} y`);
-    const g = await this.currentGeometry(tabId);
-    const { width, height } = imageSize(g);
-    if (sx < 0 || sy < 0 || sx > width || sy > height) {
-      throw invalid(`${what} (${sx}, ${sy}) is outside the screenshot (${width}x${height})`);
-    }
-    return screenshotToCss(sx, sy, g);
+    target?: unknown,
+    pointer = true,
+  ): Promise<{ x: number; y: number; ref?: string; role?: string; name?: string; reResolved?: string }> {
+    return resolvePoint(
+      { x, y, ref, target, what, scroll, pointer },
+      {
+        ref: (r, o) => this.refPoint(tabId, r, o),
+        target: (t, o) => this.targetPoint(tabId, t, o),
+        xy: async (px, py) => {
+          const sx = finite(px, `${what} x`);
+          const sy = finite(py, `${what} y`);
+          const g = await this.currentGeometry(tabId);
+          const { width, height } = imageSize(g);
+          if (sx < 0 || sy < 0 || sx > width || sy > height) {
+            throw invalid(`${what} (${sx}, ${sy}) is outside the screenshot (${width}x${height})`);
+          }
+          return screenshotToCss(sx, sy, g);
+        },
+      },
+    );
   }
 
   private pointer(tabId: number, x: number, y: number, action: PointerAction): void {
@@ -889,7 +966,7 @@ export class DomDriver implements Driver {
       throw invalid((err as Error).message);
     }
     const tabId = await this.tabId(p);
-    const at = await this.point(tabId, p.x, p.y, p.ref);
+    const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target);
     const out = await this.press(tabId, at.x, at.y, button, clickCount, modifiers);
     return { tabId, ...at, inputMode: out.inputMode, ...(out?.note ? { note: out.note } : {}) };
   }
@@ -897,7 +974,7 @@ export class DomDriver implements Driver {
   async mouseMove(params: unknown): Promise<PointerResult> {
     const p = (params ?? {}) as PointParams;
     const tabId = await this.tabId(p);
-    const at = await this.point(tabId, p.x, p.y, p.ref);
+    const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target);
     this.pointer(tabId, at.x, at.y, "move");
     if (await this.viaBidi(tabId, () => moveActions(at.x, at.y))) return { tabId, ...at, inputMode: "trusted" };
     await this.agent(tabId, "mouseMove", at.x, at.y);
@@ -911,11 +988,12 @@ export class DomDriver implements Driver {
       throw invalid(`steps must be an integer from 1 to ${MAX_DRAG_STEPS}`);
     }
     const tabId = await this.tabId(p);
-    let from = await this.point(tabId, p.fromX, p.fromY, p.fromRef, "from");
+    let from = await this.point(tabId, p.fromX, p.fromY, p.fromRef, "from", true, p.fromTarget);
     const firstFrom = from;
-    const to = await this.point(tabId, p.toX, p.toY, p.toRef, "to");
-    if (p.fromRef !== undefined && p.toRef !== undefined) {
-      from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false);
+    // The drop target may sit under a drag preview later; don't require it uncovered.
+    const to = await this.point(tabId, p.toX, p.toY, p.toRef, "to", true, p.toTarget, false);
+    if ((p.fromRef !== undefined || p.fromTarget !== undefined) && (p.toRef !== undefined || p.toTarget !== undefined)) {
+      from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false, p.fromTarget);
     }
     this.pointer(tabId, from.x, from.y, "drag");
     let inputMode: InputMode = "trusted";
@@ -924,16 +1002,21 @@ export class DomDriver implements Driver {
       await this.agent(tabId, "drag", { x: from.x, y: from.y }, { x: to.x, y: to.y }, steps);
     }
     this.pointer(tabId, to.x, to.y, "drag");
-    return { tabId, ...to, inputMode, ...reResolvedOf(firstFrom, to) };
+    return { tabId, ...to, ...dragEnds(from, to), inputMode, ...reResolvedOf(firstFrom, to) };
   }
 
   async scroll(params: unknown): Promise<PointerResult> {
     const p = (params ?? {}) as ScrollParams;
     const deltaX = p.deltaX === undefined ? 0 : finite(p.deltaX, "deltaX");
     const deltaY = p.deltaY === undefined ? 0 : finite(p.deltaY, "deltaY");
-    if (deltaX === 0 && deltaY === 0) throw invalid("pass a non-zero deltaX or deltaY");
+    const intoView = deltaX === 0 && deltaY === 0;
+    if (intoView && p.ref === undefined && p.target === undefined) {
+      throw invalid("pass a non-zero deltaX or deltaY, or a ref or target to scroll into view");
+    }
     const tabId = await this.tabId(p);
-    const at = await this.point(tabId, p.x, p.y, p.ref);
+    // Scrolling into view only needs it visible, not clickable.
+    const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target, false);
+    if (intoView) return { tabId, ...at, scrolledIntoView: true };
     this.pointer(tabId, at.x, at.y, "scroll");
     if (await this.viaBidi(tabId, () => scrollActions(at.x, at.y, deltaX, deltaY))) return { tabId, ...at, inputMode: "trusted" };
     await this.agent(tabId, "scroll", at.x, at.y, deltaX, deltaY);
@@ -945,11 +1028,11 @@ export class DomDriver implements Driver {
     if (typeof p.text !== "string" || p.text === "") throw invalid("text must be a non-empty string");
     if (p.text.length > MAX_TEXT_LENGTH) throw invalid(`text is longer than ${MAX_TEXT_LENGTH} characters`);
     const tabId = await this.tabId(p);
-    let note: { reResolved?: string } = {};
-    if (p.ref !== undefined) {
+    let note: Partial<InputResult> = {};
+    if (p.ref !== undefined || p.target !== undefined) {
       // Focus the element the way a user would: click it.
-      const at = await this.point(tabId, undefined, undefined, p.ref);
-      note = reResolvedOf(at);
+      const at = await this.point(tabId, undefined, undefined, p.ref, "point", true, p.target);
+      note = at;
       await this.press(tabId, at.x, at.y, "left", 1, 0);
     }
     if (p.text.length <= MAX_TRUSTED_TYPE_LENGTH) {

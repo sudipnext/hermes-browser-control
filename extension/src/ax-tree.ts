@@ -81,6 +81,11 @@ export interface SnapNode {
   props: string[];
   ref?: string;
   backendNodeId?: number;
+  /**
+   * Nodes without a ref: the element behind them (for text, the element
+   * holding it), so a target can act on a heading or a run of text.
+   */
+  domId?: number;
   /** Why an iframe's content is missing. */
   note?: string;
   children: SnapNode[];
@@ -121,6 +126,8 @@ export interface Snapshot {
   nodeCount: number;
   /** The node cap was hit: the tree is missing the rest of the page. */
   capped: boolean;
+  /** Container text (as in RefFingerprint) of a node without a ref; computed on demand. */
+  containerOf?: (node: SnapNode) => string;
 }
 
 export const INTERACTIVE_ROLES = new Set([
@@ -283,6 +290,8 @@ export function buildSnapshot(input: FrameInput, options: BuildOptions = {}): Sn
   let nodeCount = 0;
   let capped = false;
   const maxNodes = options.maxNodes ?? MAX_SNAPSHOT_NODES;
+  /** Nodes without a ref, for containerOf on demand. */
+  const sources = new WeakMap<SnapNode, { node: AXNode; byId: Map<string, AXNode> }>();
 
   const buildFrame = (frame: FrameInput): SnapNode[] => {
     const byId = new Map(frame.nodes.map((n) => [n.nodeId, n]));
@@ -331,13 +340,17 @@ export function buildSnapshot(input: FrameInput, options: BuildOptions = {}): Sn
           role,
           name: out.name,
           landmark: landmarkOf(node, byId),
-          container: containerOf(node, byId),
+          container: containerText(node, byId),
           ordinal: 0,
           twins: 1,
           looseOrdinal: 0,
           looseTwins: 1,
           ...(offscreen ? { offscreen } : {}),
         });
+      } else {
+        const domId = backendId ?? elementAbove(node, byId);
+        if (domId !== undefined && !options.exclude?.has(domId)) out.domId = domId;
+        sources.set(out, { node, byId });
       }
 
       if (role === "Iframe") {
@@ -376,7 +389,19 @@ export function buildSnapshot(input: FrameInput, options: BuildOptions = {}): Sn
 
   const roots = buildFrame(input);
   countTwins(refs);
-  return { roots, refs, framesNotExpanded, nodeCount, capped };
+  const containerOf = (node: SnapNode): string => {
+    const src = sources.get(node);
+    return src ? containerText(src.node, src.byId) : "";
+  };
+  return { roots, refs, framesNotExpanded, nodeCount, capped, containerOf };
+}
+
+/** The nearest element above a text node (its AX parent with a DOM node). */
+function elementAbove(node: AXNode, byId: Map<string, AXNode>): number | undefined {
+  for (let p = parentOf(node, byId), i = 0; p && i < 10; p = parentOf(p, byId), i++) {
+    if (p.backendDOMNodeId !== undefined) return p.backendDOMNodeId;
+  }
+  return undefined;
 }
 
 /** Fill in ordinal/twins: position among refs with the same role, name, landmark (and container). */
@@ -463,6 +488,10 @@ function textUnder(node: AXNode, byId: Map<string, AXNode>, skip: string): strin
  * the document; "" if nothing fits.
  */
 export function containerOf(node: AXNode, byId: Map<string, AXNode>): string {
+  return containerText(node, byId);
+}
+
+function containerText(node: AXNode, byId: Map<string, AXNode>): string {
   let depth = 0;
   for (let p = parentOf(node, byId); p && depth < CONTAINER_DEPTH; p = parentOf(p, byId)) {
     if (p.ignored) continue;

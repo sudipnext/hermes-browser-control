@@ -50,6 +50,15 @@ export interface RefResolver {
     ref: unknown,
     options?: { scroll?: boolean },
   ): Promise<{ x: number; y: number; reResolved?: string }>;
+  /**
+   * The point to act on for a target ({ text, role, label... }) after the
+   * actionability checks; pointer: false skips the enabled/covered checks.
+   */
+  targetPoint?(
+    tabId: number,
+    target: unknown,
+    options?: { scroll?: boolean; pointer?: boolean; what?: string },
+  ): Promise<{ x: number; y: number; ref?: string; role: string; name: string }>;
 }
 
 export interface InputControllerOptions {
@@ -358,8 +367,9 @@ export class InputController {
   }
 
   /**
-   * The CSS point for x/y (screenshot pixels) or a ref (element centre,
-   * scrolled into view unless scroll is false).
+   * The CSS point for x/y (screenshot pixels), a ref (element centre,
+   * scrolled into view unless scroll is false) or a target (resolved, then
+   * checked: in view, visible, enabled, still, not covered).
    */
   private async point(
     tabId: number,
@@ -368,18 +378,17 @@ export class InputController {
     ref: unknown,
     what = "point",
     scroll = true,
-  ): Promise<{ x: number; y: number; ref?: string; reResolved?: string }> {
-    const label = what === "point" ? "" : `${what} `;
-    if (ref !== undefined) {
-      if (x !== undefined || y !== undefined) throw invalid(`pass either ${label}x/y or a ${label}ref, not both`);
-      if (!this.options.refs) throw invalid("element refs are not available here; pass x/y from a screenshot");
-      const at = await this.options.refs.refPoint(tabId, ref, { scroll });
-      return { ...at, ref: ref as string };
-    }
-    if (x === undefined || y === undefined) {
-      throw invalid(`pass ${label}x and ${label}y (screenshot pixels) or a ${label}ref from read_page`);
-    }
-    return this.toCss(tabId, x, y, what);
+    target?: unknown,
+    pointer = true,
+  ): Promise<{ x: number; y: number; ref?: string; role?: string; name?: string; reResolved?: string }> {
+    return resolvePoint(
+      { x, y, ref, target, what, scroll, pointer },
+      {
+        ref: this.options.refs ? (r, o) => this.options.refs!.refPoint(tabId, r, o) : undefined,
+        target: this.options.refs?.targetPoint ? (t, o) => this.options.refs!.targetPoint!(tabId, t, o) : undefined,
+        xy: (px, py) => this.toCss(tabId, px, py, what),
+      },
+    );
   }
 
   private pointer(tabId: number, x: number, y: number, action: PointerAction): void {
@@ -417,7 +426,7 @@ export class InputController {
       throw invalid((err as Error).message);
     }
     const tabId = await this.tabId(p);
-    const at = await this.point(tabId, p.x, p.y, p.ref);
+    const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target);
     await this.press(tabId, at.x, at.y, button, clickCount, modifiers);
     return { tabId, ...at };
   }
@@ -443,7 +452,7 @@ export class InputController {
   async mouseMove(params: unknown): Promise<PointerResult> {
     const p = (params ?? {}) as PointParams;
     const tabId = await this.tabId(p);
-    const at = await this.point(tabId, p.x, p.y, p.ref);
+    const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target);
     this.pointer(tabId, at.x, at.y, "move");
     await this.throughOverlay(tabId, () => this.mouse(tabId, { type: "mouseMoved", x: at.x, y: at.y }));
     return { tabId, ...at };
@@ -456,12 +465,13 @@ export class InputController {
       throw invalid(`steps must be an integer from 1 to ${MAX_DRAG_STEPS}`);
     }
     const tabId = await this.tabId(p);
-    let from = await this.point(tabId, p.fromX, p.fromY, p.fromRef, "from");
+    let from = await this.point(tabId, p.fromX, p.fromY, p.fromRef, "from", true, p.fromTarget);
     const firstFrom = from;
-    const to = await this.point(tabId, p.toX, p.toY, p.toRef, "to");
-    // Scrolling the target into view may have moved the start element.
-    if (p.fromRef !== undefined && p.toRef !== undefined) {
-      from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false);
+    // The drop target may sit under a drag preview later; don't require it uncovered.
+    const to = await this.point(tabId, p.toX, p.toY, p.toRef, "to", true, p.toTarget, false);
+    // Scrolling the end into view may have moved the start element.
+    if ((p.fromRef !== undefined || p.fromTarget !== undefined) && (p.toRef !== undefined || p.toTarget !== undefined)) {
+      from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false, p.fromTarget);
     }
     this.pointer(tabId, from.x, from.y, "drag");
     await this.throughOverlay(tabId, async () => {
@@ -475,16 +485,21 @@ export class InputController {
       this.pointer(tabId, to.x, to.y, "drag");
       await this.mouse(tabId, { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
     });
-    return { tabId, ...to, ...reResolvedOf(firstFrom, to) };
+    return { tabId, ...to, ...dragEnds(from, to), ...reResolvedOf(firstFrom, to) };
   }
 
   async scroll(params: unknown): Promise<PointerResult> {
     const p = (params ?? {}) as ScrollParams;
     const deltaX = p.deltaX === undefined ? 0 : finite(p.deltaX, "deltaX");
     const deltaY = p.deltaY === undefined ? 0 : finite(p.deltaY, "deltaY");
-    if (deltaX === 0 && deltaY === 0) throw invalid("pass a non-zero deltaX or deltaY");
+    const intoView = deltaX === 0 && deltaY === 0;
+    if (intoView && p.ref === undefined && p.target === undefined) {
+      throw invalid("pass a non-zero deltaX or deltaY, or a ref or target to scroll into view");
+    }
     const tabId = await this.tabId(p);
-    const at = await this.point(tabId, p.x, p.y, p.ref);
+    // Scrolling into view only needs it visible, not clickable.
+    const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target, false);
+    if (intoView) return { tabId, ...at, scrolledIntoView: true };
     const { x, y } = at;
     this.pointer(tabId, x, y, "scroll");
     await this.throughOverlay(tabId, async () => {
@@ -499,16 +514,15 @@ export class InputController {
     if (typeof p.text !== "string" || p.text === "") throw invalid("text must be a non-empty string");
     if (p.text.length > MAX_TEXT_LENGTH) throw invalid(`text is longer than ${MAX_TEXT_LENGTH} characters`);
     const tabId = await this.tabId(p);
-    let reResolved: string | undefined;
-    if (p.ref !== undefined) {
+    let at: Awaited<ReturnType<InputController["point"]>> | undefined;
+    if (p.ref !== undefined || p.target !== undefined) {
       // Focus the element the way a user would: click it.
-      const at = await this.point(tabId, undefined, undefined, p.ref);
-      reResolved = at.reResolved;
+      at = await this.point(tabId, undefined, undefined, p.ref, "point", true, p.target);
       await this.press(tabId, at.x, at.y, "left", 1, 0);
     }
     await this.assertFocusNotSensitive(tabId);
     await this.sessions.send(tabId, "Input.insertText", { text: p.text });
-    return reResolved ? { tabId, reResolved } : { tabId };
+    return at ? { tabId, ...at } : { tabId };
   }
 
   /** Throws sensitive_field when the focused element is a password, card or one-time-code field. */
@@ -564,4 +578,47 @@ function round4(v: number): number {
 export function reResolvedOf(...points: Array<{ reResolved?: string }>): { reResolved?: string } {
   const notes = points.map((p) => p.reResolved).filter((n): n is string => !!n);
   return notes.length ? { reResolved: notes.join(" ") } : {};
+}
+
+/** Drag results: what the start was, when it was an element (the end's fields are the result's own). */
+export function dragEnds(from: { ref?: string; role?: string; name?: string }, _to: unknown): { from?: { ref?: string; role?: string; name?: string } } {
+  if (from.ref === undefined && from.role === undefined) return {};
+  return { from: { ...(from.ref ? { ref: from.ref } : {}), ...(from.role ? { role: from.role } : {}), ...(from.name !== undefined ? { name: from.name } : {}) } };
+}
+
+export interface PointSources {
+  ref?: (ref: unknown, options: { scroll?: boolean }) => Promise<{ x: number; y: number; reResolved?: string }>;
+  target?: (
+    target: unknown,
+    options: { scroll?: boolean; pointer?: boolean; what?: string },
+  ) => Promise<{ x: number; y: number; ref?: string; role: string; name: string }>;
+  xy: (x: unknown, y: unknown) => Promise<{ x: number; y: number }>;
+}
+
+/**
+ * Shared by both drivers: one of x/y, ref or target, as a CSS point plus
+ * what it resolved to. `what` is "point", "from" or "to" (for drag).
+ */
+export async function resolvePoint(
+  p: { x: unknown; y: unknown; ref: unknown; target: unknown; what: string; scroll: boolean; pointer: boolean },
+  sources: PointSources,
+): Promise<{ x: number; y: number; ref?: string; role?: string; name?: string; reResolved?: string }> {
+  const label = p.what === "point" ? "" : `${p.what} `;
+  const targetName = p.what === "point" ? "target" : `${p.what}Target`;
+  const refName = p.what === "point" ? "ref" : `${p.what}Ref`;
+  const given = [p.x !== undefined || p.y !== undefined, p.ref !== undefined, p.target !== undefined].filter(Boolean).length;
+  if (given > 1) throw invalid(`pass only one of ${label}x/y, ${refName} or ${targetName}`);
+  if (p.target !== undefined) {
+    if (!sources.target) throw invalid(`${targetName} is not available here; pass a ${refName} or x/y`);
+    return sources.target(p.target, { scroll: p.scroll, pointer: p.pointer, what: targetName });
+  }
+  if (p.ref !== undefined) {
+    if (!sources.ref) throw invalid("element refs are not available here; pass x/y from a screenshot");
+    const at = await sources.ref(p.ref, { scroll: p.scroll });
+    return { ...at, ref: p.ref as string };
+  }
+  if (p.x === undefined || p.y === undefined) {
+    throw invalid(`pass ${label}x and ${label}y (screenshot pixels), a ${refName} from read_page or find, or a ${targetName}`);
+  }
+  return sources.xy(p.x, p.y);
 }

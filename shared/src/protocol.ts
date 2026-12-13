@@ -129,6 +129,14 @@ export const ErrorCodes = {
   DebuggerUnavailable: "debugger_unavailable",
   /** An element ref from read_page that no longer matches the page (navigation, element removed). */
   StaleRef: "stale_ref",
+  /** A target ({ text, role, label... }) matches no visible element. */
+  TargetNotFound: "target_not_found",
+  /** A target matches several elements and no nth picks one; nothing was done. */
+  AmbiguousTarget: "ambiguous_target",
+  /** Another element sits on top of the target at the point Hermes would click. */
+  TargetCovered: "target_covered",
+  /** The target is disabled, invisible or keeps moving. */
+  TargetNotActionable: "target_not_actionable",
   /** The user pressed Stop (control bar or toolbar popup). */
   StoppedByUser: "stopped_by_user",
   /** The user paused Hermes and didn't resume before the request gave up waiting. */
@@ -217,6 +225,22 @@ export const ERROR_GUIDE: Record<ErrorCode, { next: string; effect: ErrorEffect 
     effect: "none",
   },
   stale_ref: { next: "Call find or read_page for fresh refs, then retry with the new ref.", effect: "none" },
+  target_not_found: {
+    next: "Call find or read_page and act by ref, or loosen the target (drop exact, role or within).",
+    effect: "none",
+  },
+  ambiguous_target: {
+    next: "Act on one of the listed refs, or add within (container text or ref) or nth to the target.",
+    effect: "none",
+  },
+  target_covered: {
+    next: "Close or dismiss what covers it (a dialog, banner or menu), or scroll, then retry; take a screenshot if unsure.",
+    effect: "none",
+  },
+  target_not_actionable: {
+    next: "Check its state with find (it may still be loading or animating), do what enables it, then retry.",
+    effect: "none",
+  },
   stopped_by_user: { next: "Don't retry on your own; ask the user how to continue.", effect: "none" },
   paused_by_user: { next: "Wait for the user to press Resume (ask them if needed), then retry.", effect: "none" },
   site_blocked: { next: "Don't retry or work around it; ask the user to do this part themselves.", effect: "none" },

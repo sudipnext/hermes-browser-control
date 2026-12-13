@@ -18,6 +18,7 @@ import {
   type ReadPageParams,
   type ReadPageResult,
   type ErrorHint,
+  type TargetSpec,
 } from "@hermes-browser-control/shared";
 import {
   boxCandidates,
@@ -44,6 +45,17 @@ import {
   stale,
 } from "./ref-tools.js";
 import { describeRef, rematch, RefRegistry, type RefEntry } from "./refs.js";
+import { checkActionable, type Actionability, type ActionabilityOptions } from "./actionability.js";
+import {
+  actedOn,
+  actionabilityError,
+  expectOne,
+  matchTarget,
+  parseTarget,
+  type Candidate,
+  type SelectorHit,
+  type TargetHit,
+} from "./target.js";
 
 interface FrameTreeNode {
   frame: { id: string; loaderId: string; url: string; name?: string };
@@ -85,6 +97,10 @@ const MAX_BOXES = 3000;
 const BOX_CONCURRENCY = 25;
 /** Text fields whose placeholder find reads from the DOM, at most. */
 const MAX_PLACEHOLDERS = 200;
+/** Selector matches looked at for a target. */
+const MAX_SELECTOR_HITS = 200;
+/** Runs in the page with `this` = the target's node (see actionability.ts). */
+const ACTIONABLE_FUNCTION = `function (opts) { return (${checkActionable.toString()})(this, opts); }`;
 const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
 
 function invalid(message: string, hint?: ErrorHint): MethodError {
@@ -144,7 +160,28 @@ const FORM_INPUT_FUNCTION = `function (value) {
     fire();
     return { value: el.value };
   }
-  throw new Error("form_input works on select, checkbox, radio, input and textarea elements, not " + describe() +
+  if (el.isContentEditable) {
+    // Select everything and replace it, so the editor sees beforeinput/input like typing.
+    const text = String(value);
+    el.focus({ preventScroll: true });
+    const sel = el.ownerDocument.getSelection();
+    const range = el.ownerDocument.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    let done = false;
+    try {
+      done = text ? el.ownerDocument.execCommand("insertText", false, text) : el.ownerDocument.execCommand("delete", false);
+    } catch (e) {
+      done = false;
+    }
+    if (!done) {
+      el.textContent = text;
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: text }));
+    }
+    return { value: el.innerText.replace(/\\n$/, "") };
+  }
+  throw new Error("form_input works on select, checkbox, radio, input, textarea and contenteditable elements, not " + describe() +
     "; use click or type instead");
 }`;
 
@@ -437,6 +474,104 @@ export class PageReader {
     return resolved.reResolved ? { ...at, reResolved: resolved.reResolved } : at;
   }
 
+  /** Elements matching a CSS selector in the top document, in document order. */
+  private async selectorHits(tabId: number, selector: string, what: string): Promise<SelectorHit[]> {
+    let nodeIds: number[];
+    try {
+      const { root } = await this.sessions.send<{ root: { nodeId: number } }>(tabId, "DOM.getDocument", { depth: 0 });
+      ({ nodeIds } = await this.sessions.send<{ nodeIds: number[] }>(tabId, "DOM.querySelectorAll", {
+        nodeId: root.nodeId,
+        selector,
+      }));
+    } catch (err) {
+      if (err instanceof MethodError && err.code === ErrorCodes.Internal) {
+        throw invalid(`${what}.selector ${JSON.stringify(selector)} is not a valid CSS selector`);
+      }
+      throw err;
+    }
+    const hits: SelectorHit[] = [];
+    for (const nodeId of nodeIds.slice(0, MAX_SELECTOR_HITS)) {
+      try {
+        const { node } = await this.sessions.send<{ node: { backendNodeId: number; localName?: string; nodeName: string } }>(
+          tabId,
+          "DOM.describeNode",
+          { nodeId },
+        );
+        hits.push({ key: node.backendNodeId, tag: node.localName || node.nodeName.toLowerCase() });
+      } catch (err) {
+        if (err instanceof MethodError && err.code !== ErrorCodes.Internal) throw err;
+      }
+    }
+    return hits;
+  }
+
+  /** The one element a target describes, over a fresh snapshot (errors: target_not_found, ambiguous_target...). */
+  async resolveTarget(tabId: number, raw: unknown, what = "target"): Promise<{ candidate: Candidate; spec: TargetSpec }> {
+    const spec = parseTarget(raw, what);
+    const { snapshot, registry } = await this.snapshot(tabId);
+    if (spec.placeholder !== undefined || spec.text !== undefined) await this.addPlaceholders(tabId, snapshot);
+    const selector = spec.selector !== undefined ? await this.selectorHits(tabId, spec.selector, what) : undefined;
+    const match = matchTarget(snapshot, spec, selector);
+    const shown = match.kind === "one" ? [match.candidate] : match.kind === "ambiguous" ? match.candidates : match.disabled;
+    registry.markIssued(shown.flatMap((c) => [c.ref, c.within].filter((r): r is string => !!r)));
+    return { candidate: expectOne(match, spec, what), spec };
+  }
+
+  /** Run the actionability checks (actionability.ts) on a node. */
+  private async actionable(tabId: number, backendNodeId: number, opts: ActionabilityOptions): Promise<Actionability> {
+    const gone: Actionability = { ok: false, reason: "gone", detail: "it is no longer in the page" };
+    let objectId: string | undefined;
+    try {
+      ({
+        object: { objectId },
+      } = await this.sessions.send<{ object: { objectId?: string } }>(tabId, "DOM.resolveNode", { backendNodeId }));
+    } catch (err) {
+      if (err instanceof MethodError && err.code !== ErrorCodes.Internal) throw err;
+      return gone;
+    }
+    if (!objectId) return gone;
+    try {
+      const { result, exceptionDetails } = await this.sessions.send<{
+        result: { value?: Actionability };
+        exceptionDetails?: { text?: string; exception?: { description?: string } };
+      }>(tabId, "Runtime.callFunctionOn", {
+        functionDeclaration: ACTIONABLE_FUNCTION,
+        objectId,
+        arguments: [{ value: opts }],
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (exceptionDetails || !result.value) {
+        const why = exceptionDetails?.exception?.description ?? exceptionDetails?.text ?? "no result";
+        throw new MethodError(ErrorCodes.Internal, `the actionability check failed in the page: ${why.split("\n")[0]}`);
+      }
+      return result.value;
+    } finally {
+      this.sessions.send(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
+    }
+  }
+
+  /**
+   * Resolve a target and check it can be acted on: scrolled into view,
+   * visible, still, and for pointer actions enabled and not covered. The
+   * point is measured after scrolling, at the visible part's centre.
+   */
+  async targetPoint(
+    tabId: number,
+    raw: unknown,
+    options: { scroll?: boolean; pointer?: boolean; what?: string } = {},
+  ): Promise<TargetHit> {
+    const what = options.what ?? "target";
+    const { candidate, spec } = await this.resolveTarget(tabId, raw, what);
+    const result = await this.actionable(tabId, candidate.key, {
+      scroll: options.scroll !== false,
+      pointer: options.pointer !== false,
+      overlayAttribute: OVERLAY_HOST_ATTRIBUTE,
+    });
+    if (!result.ok) throw actionabilityError(candidate, spec, result, what);
+    return { x: result.x, y: result.y, ...actedOn(candidate) };
+  }
+
   /**
    * Chrome leaves a text field's placeholder out of the AX tree when a label
    * names the field; find matches on it, so read it from the DOM.
@@ -524,8 +659,26 @@ export class PageReader {
       (Array.isArray(value) && value.every((v) => typeof v === "string"));
     if (!okValue) throw invalid("value must be a string, number, boolean or array of strings");
     const tabId = await this.tabId(p);
-    const target = await this.resolve(tabId, p.ref);
-    await this.assertNotSensitive(tabId, p.ref, target);
+    if ((p.ref === undefined) === (p.target === undefined)) throw invalid("pass either ref or target (one of the two)");
+    let target: ResolvedRef;
+    let label: string;
+    let named: { role?: string; name?: string } = {};
+    if (p.target !== undefined) {
+      const { candidate } = await this.resolveTarget(tabId, p.target);
+      if (!candidate.ref) {
+        throw invalid(`target resolved to text (${candidate.role} ${JSON.stringify(candidate.name)}), not a form control`, {
+          next: "Describe the field itself: its label, placeholder or role (textbox, combobox, checkbox...).",
+        });
+      }
+      p.ref = candidate.ref;
+      target = { backendNodeId: candidate.key, entry: { role: candidate.role, name: candidate.name } as RefEntry };
+      named = { role: candidate.role, name: candidate.name };
+    } else {
+      target = await this.resolve(tabId, p.ref);
+      named = { role: target.entry.role, name: target.entry.name };
+    }
+    label = p.ref!;
+    await this.assertNotSensitive(tabId, label, target);
     let objectId: string | undefined;
     try {
       ({
@@ -534,9 +687,9 @@ export class PageReader {
         backendNodeId: target.backendNodeId,
       }));
     } catch (err) {
-      this.staleNode(err, p.ref, target.entry);
+      this.staleNode(err, label, target.entry);
     }
-    if (!objectId) throw stale(`element ${describeRef(p.ref, target.entry)} is no longer in the page`);
+    if (!objectId) throw stale(`element ${describeRef(label, target.entry)} is no longer in the page`);
     try {
       const { result, exceptionDetails } = await this.sessions.send<{
         result: { value?: { value?: string | string[]; checked?: boolean } };
@@ -549,9 +702,15 @@ export class PageReader {
       });
       if (exceptionDetails) {
         const description = exceptionDetails.exception?.description ?? exceptionDetails.text ?? "failed";
-        throw invalid(`form_input on ${p.ref}: ${description.split("\n")[0]!.replace(/^Error: /, "")}`);
+        throw invalid(`form_input on ${label}: ${description.split("\n")[0]!.replace(/^Error: /, "")}`);
       }
-      return { tabId, ref: p.ref, ...(result.value ?? {}), ...(target.reResolved ? { reResolved: target.reResolved } : {}) };
+      return {
+        tabId,
+        ref: label,
+        ...named,
+        ...(result.value ?? {}),
+        ...(target.reResolved ? { reResolved: target.reResolved } : {}),
+      };
     } finally {
       this.sessions.send(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
     }

@@ -17,7 +17,7 @@ import { NARROW_HINT, nodeForRef, renderSnapshot, type RefTarget, type Snapshot 
 import { describeRef, type RefEntry, type RefRegistry } from "./refs.js";
 
 export const MAX_FIND_LIMIT = 100;
-const REF_PATTERN = /^e\d+$/;
+export const REF_PATTERN = /^e\d+$/;
 
 function invalid(message: string, next?: string): MethodError {
   return new MethodError(ErrorCodes.InvalidParams, message, undefined, next ? { next } : {});

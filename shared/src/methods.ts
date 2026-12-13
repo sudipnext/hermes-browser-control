@@ -121,14 +121,44 @@ export interface ScreenshotResult {
 export type MouseButton = "left" | "right" | "middle";
 
 /**
- * A point is either x/y in screenshot pixels or `ref`, an element ref from the
- * tab's latest read_page (scrolled into view, then its centre is used).
+ * An element described by what it shows instead of by ref: its visible text,
+ * role, accessible name, label, placeholder or a CSS selector, optionally
+ * narrowed to a container. Every given field must match. Text fields match
+ * exactly first, then ignoring case, then as a substring (unless exact).
+ */
+export interface TargetSpec {
+  /** Visible text: a button's or link's text, or a run of text on the page. */
+  text?: string;
+  /** Accessibility role, e.g. "button", "link", "textbox", "checkbox". */
+  role?: string;
+  /** Accessible name (what read_page shows in quotes). */
+  name?: string;
+  /** A form field's label. */
+  label?: string;
+  /** A text field's placeholder. */
+  placeholder?: string;
+  /** CSS selector, matched in the top document. */
+  selector?: string;
+  /** Only inside this element: a ref, or text of the surrounding card, row, form, dialog or landmark. */
+  within?: string;
+  /** Pick this match (0-based, document order) when several match. */
+  nth?: number;
+  /** Whole-text matches only (case-insensitive), no substrings. */
+  exact?: boolean;
+}
+
+/**
+ * A point is either x/y in screenshot pixels, `ref`, an element ref from the
+ * tab's latest read_page or find, or `target`, an element described by text,
+ * role, label... (scrolled into view, checked to be visible, enabled, still
+ * and not covered, then its centre is used).
  */
 export interface PointParams {
   tabId?: number;
   x?: number;
   y?: number;
   ref?: string;
+  target?: TargetSpec;
 }
 
 export interface ClickParams extends PointParams {
@@ -145,14 +175,17 @@ export interface DragParams {
   fromY?: number;
   /** Start at this element instead of fromX/fromY. */
   fromRef?: string;
+  fromTarget?: TargetSpec;
   toX?: number;
   toY?: number;
   /** End at this element instead of toX/toY. */
   toRef?: string;
+  toTarget?: TargetSpec;
   /** Intermediate mouse moves (default 10). */
   steps?: number;
 }
 
+/** Without deltaX/deltaY, a ref or target is scrolled into view (centred). */
 export interface ScrollParams extends PointParams {
   deltaX?: number;
   deltaY?: number;
@@ -163,6 +196,17 @@ export interface TypeParams {
   text: string;
   /** Click this element first to focus it. */
   ref?: string;
+  /** Or describe the element to click first. */
+  target?: TargetSpec;
+}
+
+/** The element an action resolved to (ref or target). */
+export interface ActedOn {
+  /** The element ref acted on, when the call used a ref or a target. */
+  ref?: string;
+  /** Role and accessible name of that element (for text, the text itself). */
+  role?: string;
+  name?: string;
 }
 
 export interface KeyParams {
@@ -172,12 +216,10 @@ export interface KeyParams {
 }
 
 /** Result of pointer actions: where the event landed, in CSS pixels. */
-export interface PointerResult {
+export interface PointerResult extends ActedOn {
   tabId: number;
   x: number;
   y: number;
-  /** The element ref acted on, when the call used one. */
-  ref?: string;
   /**
    * Firefox: "synthetic" (the page saw isTrusted=false events) or "trusted"
    * (WebDriver BiDi). Absent in Chrome (trusted).
@@ -190,10 +232,17 @@ export interface PointerResult {
    * the ref was matched to its replacement before acting: says which element.
    */
   reResolved?: string;
+  /** scroll with a ref or target and no delta: the element was scrolled into view. */
+  scrolledIntoView?: boolean;
+  /** drag: the element it started on, when fromRef or fromTarget was used. */
+  from?: ActedOn;
 }
 
-export interface InputResult {
+export interface InputResult extends ActedOn {
   tabId: number;
+  /** type with a ref or target: the CSS-pixel point clicked to focus the field. */
+  x?: number;
+  y?: number;
   /**
    * Firefox: "synthetic" (the page saw isTrusted=false events) or "trusted"
    * (WebDriver BiDi). Absent in Chrome (trusted).
@@ -294,10 +343,12 @@ export interface GetTextResult {
 
 export interface FormInputParams {
   tabId?: number;
-  ref: string;
+  /** The control: a ref, or a target (one of the two). */
+  ref?: string;
+  target?: TargetSpec;
   /**
    * select: option value or label (array for multi-select); checkbox/radio:
-   * true/false; text inputs and textareas: the new value.
+   * true/false; text inputs, textareas and contenteditable elements: the new value.
    */
   value: string | number | boolean | string[];
 }
@@ -305,6 +356,8 @@ export interface FormInputParams {
 export interface FormInputResult {
   tabId: number;
   ref: string;
+  role?: string;
+  name?: string;
   /** The element's state afterwards: value, checked, or selected options. */
   value?: string | string[];
   checked?: boolean;
