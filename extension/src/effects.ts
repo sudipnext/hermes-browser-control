@@ -365,19 +365,20 @@ export async function beginEffects(
     if (!before && method !== Methods.Navigate) notes.push("the page could not be read before the action, so changes are unknown");
 
     // The target.
-    const targetBefore = targetId !== undefined ? before?.els.find((e) => e.id === targetId) : undefined;
-    const targetAfter = targetId !== undefined ? after.els.find((e) => e.id === targetId) : undefined;
+    // Probe ids are per document: after a new page loaded, the target is gone.
     const sameDoc = !!before && before.token === after.token;
+    const targetBefore = targetId !== undefined ? before?.els.find((e) => e.id === targetId) : undefined;
+    const targetAfter = targetId !== undefined && sameDoc ? after.els.find((e) => e.id === targetId) : undefined;
 
     // The page diff.
-    const skip = new Set<number>(targetId !== undefined ? [targetId] : []);
+    const skip = new Set<number>(targetId !== undefined && sameDoc ? [targetId] : []);
     const diff = before
       ? diffProbes(before, after, skip)
       : { newDocument: true, announced: [], added: [], changed: [], removed: [], inView: after.els.filter((e) => !e.out) };
     if (diff.scrolled) effects.scrolled = diff.scrolled;
 
     // Focus.
-    const focusMoved = after.focus && after.focus.id !== before?.focus?.id && after.focus.id !== targetId;
+    const focusMoved = sameDoc && after.focus && after.focus.id !== before?.focus?.id && after.focus.id !== targetId;
     const showFocus = after.focus && (mode === "full" || (focusMoved && sameDoc));
 
     // Caps: page-change lines in priority order.
@@ -406,7 +407,7 @@ export async function beginEffects(
     for (const e of inView) want.add(e.id);
     const refs = want.size ? ((await attempt(() => env.refsFor(tabId, [...want]))) ?? new Map<number, string>()) : new Map<number, string>();
 
-    if (targetId !== undefined && (targetAfter || targetBefore)) {
+    if (targetId !== undefined && sameDoc && (targetAfter || targetBefore)) {
       const now = targetAfter ?? targetBefore!;
       const target: EffectChange & { gone?: boolean } = {
         ...toElement(now, refs, targetAfter && actedRef ? actedRef : undefined),
@@ -417,7 +418,7 @@ export async function beginEffects(
         delete target.states;
         delete target.value;
       }
-      if (targetAfter || sameDoc) effects.target = target;
+      effects.target = target;
     }
     if (showFocus && after.focus) effects.focus = toElement(after.focus, refs);
     if (announced.length) effects.announced = announced.map((e) => ({ role: e.role, name: e.name }));

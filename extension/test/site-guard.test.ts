@@ -260,6 +260,39 @@ describe("SiteGuard", () => {
     expect(order).toEqual(["watch", "probe", "dispose"]);
   });
 
+  it("measures effects around an action and adds them to the result", async () => {
+    const t = setup();
+    await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
+    const order: string[] = [];
+    const session = (fx: object) => ({
+      finish: async (input: { result?: unknown; dialog?: unknown }) => (order.push(`finish ${input.dialog ? "dialog" : "result"}`), fx),
+      dispose: () => void order.push("dispose fx"),
+    });
+    const effects = async (_tabId: number, method: string) => (order.push(`begin ${method}`), session({ noChange: true }));
+    t.raw.set(Methods.Click, async () => (order.push("click"), { tabId: 1 }));
+    const gated = gateHandlers(t.raw, t.guard, t.tabs, { effects });
+    expect(await gated.get(Methods.Click)!({ x: 1, settle: false })).toEqual({ tabId: 1, effects: { noChange: true } });
+    expect(order).toEqual([`begin ${Methods.Click}`, "click", "finish result", "dispose fx"]);
+    // report: "none" skips it, and so do reads.
+    order.length = 0;
+    expect(await gated.get(Methods.Click)!({ settle: false, report: "none" })).toEqual({ tabId: 1 });
+    await gated.get(Methods.Evaluate)!({ code: "1" });
+    expect(order).toEqual(["click"]);
+    // A dialog the action opened: effects still come back with the interrupted result.
+    const dialog = { tabId: 1, type: "confirm" as const, message: "Sure?", url: "https://example.com/" };
+    t.raw.set(Methods.Click, async () => {
+      throw new DialogInterrupt(dialog);
+    });
+    const interrupted = gateHandlers(t.raw, t.guard, t.tabs, { effects });
+    await expect(interrupted.get(Methods.Click)!({ settle: false })).resolves.toMatchObject({ dialog, effects: { noChange: true } });
+    // A failing session never fails the action.
+    t.raw.set(Methods.Click, async () => ({ tabId: 1 }));
+    const broken = gateHandlers(t.raw, t.guard, t.tabs, {
+      effects: async () => ({ finish: async () => Promise.reject(new Error("boom")), dispose: () => {} }),
+    });
+    expect(await broken.get(Methods.Click)!({ settle: false })).toEqual({ tabId: 1 });
+  });
+
   it("turns a dialog opened by an action into a result that names it", async () => {
     const t = setup();
     await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
