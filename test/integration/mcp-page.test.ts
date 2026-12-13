@@ -267,7 +267,8 @@ describe.skipIf(!chromeAvailable)("page reading and refs against Chrome", () => 
       /^Element e\d+ \(button "Go"\) is no longer in the page, and it couldn't be re-resolved: no button "Go" is on the page now\. Nothing was clicked\. Next: .*read_page.*\[stale_ref\]$/,
     );
 
-    await call("navigate", { url: `${origin}/other` });
+    // report: "none": no effects snapshot of the new page, so the registry still holds the old one.
+    await call("navigate", { url: `${origin}/other`, report: "none" });
     const stale = await callRaw("click", { ref: goRef });
     expect(stale.isError).toBe(true);
     expect(textOf(stale)).toMatch(/stale: the page navigated .* Nothing was clicked\. Next: Call find or read_page for fresh refs.*\[stale_ref\]$/);
