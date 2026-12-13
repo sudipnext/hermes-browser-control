@@ -1,6 +1,6 @@
 # Notes for the AMO reviewer
 
-Lets Hermes Agent (an AI agent the user runs locally) use Firefox: open tabs, read pages, click, type. Open source (MIT): https://github.com/sudipnext/hermes-chrome-control. The add-on talks only to a native messaging host installed by the project's installer; it makes no network requests of its own. Full guide: docs/amo/reviewer-guide.md in the source zip.
+Lets Hermes Agent (an AI agent the user runs locally) use Firefox: open tabs, read pages, click, type. Open source (MIT): https://github.com/sudipnext/hermes-browser-control. The add-on talks only to a native messaging host installed by the project's installer; it makes no network requests of its own. Full guide: docs/amo/reviewer-guide.md in the source zip.
 
 BUILD: Node.js 22 (20+ works), npm 10, Linux/macOS.
     npm ci
@@ -20,7 +20,7 @@ LINTER WARNINGS
 - innerHTML in overlay.js: a constant template (styles, SVG icons, buttons) in the overlay's closed shadow root; no page or agent data.
 
 TEST: without the native host the popup shows "Disconnected"; that is expected.
-1. curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash -s -- --no-open --no-hermes
+1. curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/install.sh | bash -s -- --no-open --no-hermes
 2. Load the add-on (about:debugging > Load Temporary Add-on); allow all sites in about:addons if asked.
 3. ~/.local/bin/hermes-browser-control doctor shows "extension (Firefox): connected"; the popup shows "Connected".
 4. npx @modelcontextprotocol/inspector node ~/.local/share/hermes-browser-control/current/mcp-server.js, then call tab_create {"url":"https://example.com","browser":"firefox"}, screenshot, read_page, click with a ref (answer the approval prompt in the control bar). Stop in the control bar cancels requests.

@@ -80,11 +80,11 @@ const RELOAD_HINT: Record<BrowserName, string> = {
   chrome: "open chrome://extensions and click Reload on the Hermes card (or restart Chrome)",
   firefox:
     "Firefox updates the signed add-on by itself: about:addons -> gear menu -> Check for Updates, " +
-    "or install it again from https://github.com/sudipnext/hermes-chrome-control/releases/latest " +
+    "or install it again from https://github.com/sudipnext/hermes-browser-control/releases/latest " +
     "(a temporary add-on: click Reload in about:debugging)",
 };
 
-const REINSTALL = "re-run the installer: curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash";
+const REINSTALL = "re-run the installer: curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/install.sh | bash";
 
 function isExecutable(path: string): boolean {
   try {

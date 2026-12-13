@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hermes-browser-control uninstaller for Linux and macOS.
 #
-#   curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/uninstall.sh | bash
+#   curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/uninstall.sh | bash
 #   ~/.local/share/hermes-browser-control/current/uninstall.sh
 #
 # Removes what install.sh set up: the native host manifests (every supported

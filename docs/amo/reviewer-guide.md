@@ -1,6 +1,6 @@
 # Reviewer guide (full version)
 
-Browser Control for Hermes Agent lets Hermes Agent, an AI agent the user runs on their own computer, use Firefox for them: open tabs, read pages, click and type. The add-on is one part of an open source project (MIT): https://github.com/sudipnext/hermes-chrome-control. It talks only to a native messaging host that the project's installer puts on the user's machine; it makes no network requests of its own.
+Browser Control for Hermes Agent lets Hermes Agent, an AI agent the user runs on their own computer, use Firefox for them: open tabs, read pages, click and type. The add-on is one part of an open source project (MIT): https://github.com/sudipnext/hermes-browser-control. It talks only to a native messaging host that the project's installer puts on the user's machine; it makes no network requests of its own.
 
 ## Build from source
 
@@ -34,7 +34,7 @@ Without the native host the add-on does nothing, and the toolbar popup shows "Di
 
 1. Install the native host and the command line tool (Linux or macOS, Node.js 20+ on PATH):
 
-       curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash -s -- --no-open --no-hermes
+       curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/install.sh | bash -s -- --no-open --no-hermes
 
    `--no-open` stops it from opening the project's self-hosted copy of the add-on in Firefox (it has the same add-on ID), `--no-hermes` skips registering with Hermes Agent.
 2. Load the submitted add-on (about:debugging, This Firefox, Load Temporary Add-on, its manifest.json or the .xpi) and allow it to access all sites in about:addons if Firefox asks.
@@ -46,4 +46,4 @@ Without the native host the add-on does nothing, and the toolbar popup shows "Di
    In the Inspector, call `tab_create` with `{"url": "https://example.com", "browser": "firefox"}`: a "Hermes" tab group appears with the page, the pointer and the control bar. Then try `screenshot`, `read_page`, and `click` with a `ref` from `read_page`: the click waits for you to answer the approval prompt in the control bar. Stop in the control bar cancels the agent's requests.
 5. With Hermes Agent installed, run the installer without `--no-hermes` and ask Hermes to "open example.com in Firefox and take a screenshot".
 
-Uninstall: `curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/uninstall.sh | bash`
+Uninstall: `curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/uninstall.sh | bash`

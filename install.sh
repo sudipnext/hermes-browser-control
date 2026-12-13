@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hermes-browser-control installer for Linux and macOS.
 #
-#   curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash
+#   curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --version v0.3.0 --yes
 #
 # Downloads the release tarball, checks it against SHA256SUMS, unpacks it into
@@ -34,13 +34,13 @@
 #   GH_TOKEN fallback when the release can't be downloaded anonymously: uses
 #            `gh release download` (needs the gh CLI)
 #   HERMES_BROWSER_CONTROL_RELEASE_URL  base URL for the release assets
-#            (default https://github.com/sudipnext/hermes-chrome-control/releases;
+#            (default https://github.com/sudipnext/hermes-browser-control/releases;
 #            HERMES_CHROME_CONTROL_RELEASE_URL is read too)
 #
 # Written for bash 3.2 (macOS /bin/bash): no mapfile, no associative arrays.
 set -euo pipefail
 
-REPO="sudipnext/hermes-chrome-control"
+REPO="sudipnext/hermes-browser-control"
 HOST_NAME="com.sudipnext.hermes_browser_control"
 EXTENSION_ID="dempbkmlkdjninmhjbdmbjpclfegjkaf"
 GECKO_ID="hermes-chrome-control@sudipnext.github.io"

@@ -34,7 +34,7 @@ Browser Control for Hermes Agent lets Hermes Agent (https://hermes-agent.nousres
 
 IMPORTANT: this add-on does nothing on its own. It needs Hermes Agent and the companion native host, which you install with one command (Linux and macOS):
 
-curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash
+curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/install.sh | bash
 
 The installer sets up the native messaging host, registers the browser tools with Hermes, and checks that everything is connected (run "hermes-browser-control doctor" any time). Without it the toolbar popup shows "Disconnected".
 
@@ -57,7 +57,7 @@ Who it's for: Hermes Agent users who want the agent to get things done on sites 
 
 Privacy: no analytics, no telemetry, no servers. Page content goes only to the native host on your computer and from there to your own Hermes Agent over a local socket.
 
-Free and open source (MIT): https://github.com/sudipnext/hermes-chrome-control
+Free and open source (MIT): https://github.com/sudipnext/hermes-browser-control
 ```
 
 ## Categories
@@ -73,13 +73,13 @@ other
 ## Homepage
 
 ```text
-https://github.com/sudipnext/hermes-chrome-control
+https://github.com/sudipnext/hermes-browser-control
 ```
 
 ## Support URL
 
 ```text
-https://github.com/sudipnext/hermes-chrome-control/issues
+https://github.com/sudipnext/hermes-browser-control/issues
 ```
 
 ## License

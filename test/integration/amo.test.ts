@@ -46,7 +46,7 @@ describe("Firefox builds", () => {
 
   it("keeps update_url in the self-hosted build only", () => {
     expect(readManifest("firefox").browser_specific_settings.gecko.update_url).toBe(
-      "https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/updates.json",
+      "https://github.com/sudipnext/hermes-browser-control/releases/latest/download/updates.json",
     );
     const listed = readManifest("firefox-amo");
     expect(listed.browser_specific_settings.gecko).not.toHaveProperty("update_url");
@@ -131,8 +131,8 @@ describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
     expect(m.description).toMatch(/Hermes Agent/);
     expect(m.description).toMatch(/Allow all sites/);
     expect(m.categories).toEqual(["other"]);
-    expect(m.homepage).toBe("https://github.com/sudipnext/hermes-chrome-control");
-    expect(m.support_url).toBe("https://github.com/sudipnext/hermes-chrome-control/issues");
+    expect(m.homepage).toBe("https://github.com/sudipnext/hermes-browser-control");
+    expect(m.support_url).toBe("https://github.com/sudipnext/hermes-browser-control/issues");
     expect(plan.license).toBe("MIT");
     expect(plan.privacyPolicy).toMatch(/collects no data/);
     expect(plan.approvalNotes).toContain("npm run build:amo");

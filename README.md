@@ -43,7 +43,7 @@ Windows isn't supported yet.
 **1. Run the installer.**
 
 ```sh
-curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash
+curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/install.sh | bash
 ```
 
 It downloads the latest release, checks it against the release's `SHA256SUMS`, and:
@@ -130,7 +130,7 @@ under the old name.
 ## Uninstall
 
 ```sh
-curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/uninstall.sh | bash
+curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/uninstall.sh | bash
 ```
 
 (or `~/.local/share/hermes-browser-control/current/uninstall.sh`). It removes the host
@@ -558,7 +558,7 @@ Run the installer (above) with Firefox installed. It registers the native host i
 signed add-on, `hermes-browser-control-firefox-<version>.xpi`, in Firefox. Click **Add**.
 If no prompt appears (Firefox wasn't running, or `--no-open`), open the link the
 installer prints, or download the `.xpi` from the
-[latest release](https://github.com/sudipnext/hermes-chrome-control/releases/latest)
+[latest release](https://github.com/sudipnext/hermes-browser-control/releases/latest)
 and drop it on a Firefox window. Mozilla signs the add-on (unlisted, so it isn't on
 addons.mozilla.org), and it updates itself from GitHub Releases.
 

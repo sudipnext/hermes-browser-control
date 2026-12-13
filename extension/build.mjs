@@ -23,12 +23,12 @@ const GECKO_ID = "hermes-chrome-control@sudipnext.github.io";
 /** tabGroups (title, colour) arrived in Firefox 139. */
 const FIREFOX_MIN_VERSION = "139.0";
 /** Written by `npm run release -- --sign-firefox` and attached to every release. */
-const FIREFOX_UPDATE_URL = "https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/updates.json";
+const FIREFOX_UPDATE_URL = "https://github.com/sudipnext/hermes-browser-control/releases/latest/download/updates.json";
 
 /** The add-on's name in Firefox and on addons.mozilla.org (Chrome keeps "Hermes Browser Control"). */
 export const FIREFOX_NAME = "Browser Control for Hermes Agent";
 const FIREFOX_DESCRIPTION = 'Lets your local Hermes Agent use Firefox, signed in as you, in the "Hermes" tab group only. Needs the native host installer.';
-const HOMEPAGE = "https://github.com/sudipnext/hermes-chrome-control";
+const HOMEPAGE = "https://github.com/sudipnext/hermes-browser-control";
 
 /**
  * The listed (addons.mozilla.org) version of release `version`: x.y.z.N. AMO

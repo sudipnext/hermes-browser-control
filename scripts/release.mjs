@@ -90,7 +90,7 @@ function copyExtension(from, to) {
 }
 
 const WEB_EXT = "web-ext@10.9.0";
-const repo = process.env.GITHUB_REPOSITORY ?? "sudipnext/hermes-chrome-control";
+const repo = process.env.GITHUB_REPOSITORY ?? "sudipnext/hermes-browser-control";
 
 /**
  * Sign the Firefox add-on folder on AMO (unlisted: Mozilla signs it, nothing
