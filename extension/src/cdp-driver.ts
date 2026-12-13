@@ -2,6 +2,7 @@
 // input, the accessibility tree, Page.captureScreenshot, JavaScript dialogs.
 import { Events, type MethodError } from "@hermes-browser-control/shared";
 import { DebuggerSessions, DialogInterrupt, type DebuggerApi } from "./debugger.js";
+import { DrawingGuard, cdpFrameProbe } from "./drawing.js";
 import type { Driver, DriverContext } from "./driver.js";
 import { InputController } from "./input.js";
 import { PageReader } from "./page-reader.js";
@@ -12,8 +13,14 @@ const AFTER_ACTION_PROBE_MS = 1_500;
 
 export interface CdpDriverApi {
   debugger: unknown;
-  tabs: { get(tabId: number): Promise<{ status?: string; active?: boolean; windowId?: number }> };
-  windows?: { get(windowId: number): Promise<{ state?: string }> };
+  tabs: {
+    get(tabId: number): Promise<{ status?: string; active?: boolean; windowId?: number }>;
+    update(tabId: number, props: { active: boolean }): Promise<unknown>;
+  };
+  windows: {
+    get(windowId: number): Promise<{ state?: string }>;
+    update(windowId: number, info: { focused: boolean; state?: "normal" }): Promise<unknown>;
+  };
 }
 
 export class CdpDriver implements Driver {
@@ -24,6 +31,7 @@ export class CdpDriver implements Driver {
   readonly reader: PageReader;
   readonly scripts: PageScripts;
   private readonly sessions: DebuggerSessions;
+  private readonly drawing: DrawingGuard;
 
   constructor(api: CdpDriverApi, ctx: DriverContext) {
     const { tabs, overlay, emit, log } = ctx;
@@ -43,6 +51,7 @@ export class CdpDriver implements Driver {
       },
     });
     this.reader = new PageReader(tabs, this.sessions);
+    this.drawing = new DrawingGuard({ tabs: api.tabs, windows: api.windows }, cdpFrameProbe(this.sessions), { log });
     this.input = new InputController(tabs, this.sessions, {
       refs: this.reader,
       notifyPointer: (tabId, message) => overlay.pointer(tabId, message),
@@ -50,9 +59,10 @@ export class CdpDriver implements Driver {
       passOverlay: (tabId) => overlay.passthrough(tabId),
       tabView: async (tabId) => {
         const { active, windowId } = await api.tabs.get(tabId);
-        const window = windowId === undefined ? undefined : await api.windows?.get(windowId).catch(() => undefined);
+        const window = windowId === undefined ? undefined : await api.windows.get(windowId).catch(() => undefined);
         return { active, windowState: window?.state };
       },
+      ensureDrawing: (tabId, options) => this.drawing.ensure(tabId, options),
     });
     this.scripts = new PageScripts(tabs, this.sessions);
   }
@@ -60,6 +70,7 @@ export class CdpDriver implements Driver {
   private forgetState(tabId: number): void {
     this.input.forget(tabId);
     this.reader.forget(tabId);
+    this.drawing.forget(tabId);
   }
 
   isAttached(tabId: number): boolean {

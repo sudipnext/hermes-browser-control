@@ -36,6 +36,7 @@ import {
   type TypeParams,
 } from "@hermes-browser-control/shared";
 import type { DebuggerSessions } from "./debugger.js";
+import type { DrawState, EnsureDrawingOptions } from "./drawing.js";
 import { imageDimensions } from "./image-size.js";
 import { processImage, type ImageProcessor } from "./screenshot-image.js";
 
@@ -92,6 +93,11 @@ export interface InputControllerOptions {
   tabView?: (tabId: number) => Promise<TabView>;
   /** Crops, scales and encodes the captured image (default: OffscreenCanvas). */
   processImage?: ImageProcessor;
+  /**
+   * Makes sure Chrome draws the tab, bringing its window to the front if it
+   * doesn't (DrawingGuard.ensure). Called before screenshots and input.
+   */
+  ensureDrawing?: (tabId: number, options: EnsureDrawingOptions) => Promise<DrawState>;
 }
 
 interface LayoutMetrics {
@@ -182,9 +188,26 @@ export function windowMinimizedError(tabId: number): MethodError {
   return new MethodError(
     ErrorCodes.WindowMinimized,
     `tab ${tabId} is in a minimized window, where Chrome draws nothing, so it can't be screenshotted; ask the user ` +
-      `to restore the window (Hermes won't raise it by itself), or use read_page / get_text, which work while minimized`,
+      `to restore the window (Hermes tried to and it stayed minimized), or use read_page / get_text, which work while ` +
+      "minimized",
   );
 }
+
+/** The error for screenshotting a tab Chrome doesn't draw even after Hermes tried to bring its window to the front. */
+export function notDrawingError(tabId: number, focused: boolean): MethodError {
+  return new MethodError(
+    ErrorCodes.NotDrawing,
+    `Chrome isn't drawing tab ${tabId}: its window is covered or off screen, and ` +
+      (focused ? "it stayed that way after Hermes asked to bring it to the front" : "Hermes couldn't bring it to the front") +
+      " (the window manager may refuse). Ask the user to show the browser window, then try again; read_page and " +
+      "get_text work without it",
+  );
+}
+
+/** Added to an input result when the tab isn't being drawn: the input works, but slowly. */
+export const NOT_DRAWING_NOTE =
+  "Chrome isn't drawing this tab (its window is covered and couldn't be brought to the front), so input is slow and " +
+  "screenshots fail; ask the user to show the browser window";
 
 function unresponsiveError(tabId: number, ms: number): MethodError {
   return new MethodError(
@@ -292,6 +315,21 @@ export class InputController {
 
   private async tabView(tabId: number): Promise<TabView> {
     return (await this.options.tabView?.(tabId).catch(() => undefined)) ?? {};
+  }
+
+  /** ensureDrawing, or nothing checked when it isn't available or fails. */
+  private async ensureDrawing(tabId: number, activate: boolean): Promise<DrawState> {
+    const unchecked: DrawState = { drawing: null, focusedWindow: false };
+    return (await this.options.ensureDrawing?.(tabId, { activate }).catch(() => undefined)) ?? unchecked;
+  }
+
+  /** Before input: get the tab drawn, and what to add to the result about it. */
+  private async drawForInput(tabId: number): Promise<{ focusedWindow?: true; note?: string }> {
+    const state = await this.ensureDrawing(tabId, true);
+    return {
+      ...(state.focusedWindow ? { focusedWindow: true as const } : {}),
+      ...(state.drawing === false ? { note: NOT_DRAWING_NOTE } : {}),
+    };
   }
 
   /** The geometry agent coordinates for this tab refer to. */
@@ -416,8 +454,11 @@ export class InputController {
     const quality = p.quality === undefined ? 80 : Math.round(finite(p.quality, "quality"));
     if (quality < 1 || quality > 100) throw invalid("quality must be between 1 and 100");
     const tabId = await this.tabId(p);
-    // Never activate or focus anything for a screenshot: the user is watching.
-    // A hidden tab is captured where it is (see captureViewport).
+    // A covered window draws nothing: bring it to the front. A background tab
+    // is captured where it is, without switching tabs (see captureViewport).
+    const draw = await this.ensureDrawing(tabId, false);
+    if (draw.drawing === false) throw notDrawingError(tabId, draw.focusedWindow);
+    const focused = draw.focusedWindow ? { focusedWindow: true } : {};
     const [{ geometry: measured, hidden: pageHidden }, view] = await Promise.all([
       this.settledMeasure(tabId),
       this.tabView(tabId),
@@ -452,6 +493,7 @@ export class InputController {
         scale: round4(imageScale(geometry)),
         viewport: { width: cssWidth, height: cssHeight },
         devicePixelRatio: dpr,
+        ...focused,
       };
     }
 
@@ -478,6 +520,7 @@ export class InputController {
       viewport: { width: base.cssWidth, height: base.cssHeight },
       devicePixelRatio: dpr,
       region,
+      ...focused,
     };
   }
 
@@ -554,9 +597,10 @@ export class InputController {
       throw invalid((err as Error).message);
     }
     const tabId = await this.tabId(p);
+    const drawn = await this.drawForInput(tabId);
     const at = await this.point(tabId, p.x, p.y, p.ref);
     await this.press(tabId, at.x, at.y, button, clickCount, modifiers);
-    return { tabId, ...at };
+    return { tabId, ...at, ...drawn };
   }
 
   private async press(
@@ -580,10 +624,11 @@ export class InputController {
   async mouseMove(params: unknown): Promise<PointerResult> {
     const p = (params ?? {}) as PointParams;
     const tabId = await this.tabId(p);
+    const drawn = await this.drawForInput(tabId);
     const at = await this.point(tabId, p.x, p.y, p.ref);
     this.pointer(tabId, at.x, at.y, "move");
     await this.throughOverlay(tabId, () => this.mouse(tabId, { type: "mouseMoved", x: at.x, y: at.y }));
-    return { tabId, ...at };
+    return { tabId, ...at, ...drawn };
   }
 
   async drag(params: unknown): Promise<PointerResult> {
@@ -593,6 +638,7 @@ export class InputController {
       throw invalid(`steps must be an integer from 1 to ${MAX_DRAG_STEPS}`);
     }
     const tabId = await this.tabId(p);
+    const drawn = await this.drawForInput(tabId);
     let from = await this.point(tabId, p.fromX, p.fromY, p.fromRef, "from");
     const to = await this.point(tabId, p.toX, p.toY, p.toRef, "to");
     // Scrolling the target into view may have moved the start element.
@@ -611,7 +657,7 @@ export class InputController {
       this.pointer(tabId, to.x, to.y, "drag");
       await this.mouse(tabId, { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
     });
-    return { tabId, ...to };
+    return { tabId, ...to, ...drawn };
   }
 
   async scroll(params: unknown): Promise<PointerResult> {
@@ -620,6 +666,7 @@ export class InputController {
     const deltaY = p.deltaY === undefined ? 0 : finite(p.deltaY, "deltaY");
     if (deltaX === 0 && deltaY === 0) throw invalid("pass a non-zero deltaX or deltaY");
     const tabId = await this.tabId(p);
+    const drawn = await this.drawForInput(tabId);
     const at = await this.point(tabId, p.x, p.y, p.ref);
     const { x, y } = at;
     this.pointer(tabId, x, y, "scroll");
@@ -627,7 +674,7 @@ export class InputController {
       await this.mouse(tabId, { type: "mouseMoved", x, y });
       await this.mouse(tabId, { type: "mouseWheel", x, y, deltaX, deltaY });
     });
-    return { tabId, ...at };
+    return { tabId, ...at, ...drawn };
   }
 
   async type(params: unknown): Promise<InputResult> {
@@ -635,6 +682,7 @@ export class InputController {
     if (typeof p.text !== "string" || p.text === "") throw invalid("text must be a non-empty string");
     if (p.text.length > MAX_TEXT_LENGTH) throw invalid(`text is longer than ${MAX_TEXT_LENGTH} characters`);
     const tabId = await this.tabId(p);
+    const drawn = await this.drawForInput(tabId);
     if (p.ref !== undefined) {
       // Focus the element the way a user would: click it.
       const at = await this.point(tabId, undefined, undefined, p.ref);
@@ -643,7 +691,7 @@ export class InputController {
     await this.assertFocusNotSensitive(tabId);
     await this.sessions.emulateFocus(tabId);
     await this.sessions.send(tabId, "Input.insertText", { text: p.text });
-    return { tabId };
+    return { tabId, ...drawn };
   }
 
   /** Throws sensitive_field when the focused element is a password, card or one-time-code field. */
@@ -669,6 +717,7 @@ export class InputController {
       throw err;
     }
     const tabId = await this.tabId(p);
+    const drawn = await this.drawForInput(tabId);
     const events = combos.map((combo) => comboToKeyEvents(combo));
     // Keys that insert characters are typing too.
     if (events.some((list) => list.some((e) => e.text !== undefined && e.text !== "\r"))) {
@@ -680,7 +729,7 @@ export class InputController {
         await this.sessions.send(tabId, "Input.dispatchKeyEvent", event);
       }
     }
-    return { tabId };
+    return { tabId, ...drawn };
   }
 }
 

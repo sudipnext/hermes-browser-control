@@ -15,7 +15,9 @@ export function createMcpServer(bridge: SocketBridge | BrowserRouter): McpServer
       instructions:
         'Controls the user\'s Chrome or Firefox through the Hermes extension. Only tabs in the "Hermes" tab group are visible ' +
         "and controllable: start with tab_create, then navigate. Call status if tools report the extension is not connected. " +
-        'With both browsers connected, pass browser: "chrome" or "firefox" (default: the one the user used last).',
+        'With both browsers connected, pass browser: "chrome" or "firefox" (default: the one the user used last). ' +
+        "When Chrome isn't drawing the tab (its window covered by another), screenshots and input bring the window to " +
+        "the front (and input makes the tab active); results then include focusedWindow: true.",
     },
   );
   registerTools(server, { bridge, serverVersion: SERVER_VERSION });

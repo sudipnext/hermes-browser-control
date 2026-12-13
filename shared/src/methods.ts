@@ -116,6 +116,8 @@ export interface ScreenshotResult {
   devicePixelRatio: number;
   /** For region screenshots: the region in full-screenshot coordinates. */
   region?: Rect;
+  /** Chrome wasn't drawing the tab, so Hermes brought its window to the front first. */
+  focusedWindow?: boolean;
 }
 
 export type MouseButton = "left" | "right" | "middle";
@@ -183,8 +185,13 @@ export interface PointerResult {
    * (WebDriver BiDi). Absent in Chrome (trusted).
    */
   inputMode?: InputMode;
-  /** Something worth knowing about the target (Firefox: e.g. a canvas that may ignore synthetic events). */
+  /**
+   * Something worth knowing about the action (Firefox: e.g. a canvas that may
+   * ignore synthetic events; Chrome: the tab isn't being drawn, so input is slow).
+   */
   note?: string;
+  /** Chrome wasn't drawing the tab, so Hermes made it active and brought its window to the front first. */
+  focusedWindow?: boolean;
 }
 
 export interface InputResult {
@@ -194,6 +201,10 @@ export interface InputResult {
    * (WebDriver BiDi). Absent in Chrome (trusted).
    */
   inputMode?: InputMode;
+  /** Chrome: the tab isn't being drawn, so input is slow. */
+  note?: string;
+  /** Chrome wasn't drawing the tab, so Hermes made it active and brought its window to the front first. */
+  focusedWindow?: boolean;
 }
 
 // --- Page reading (accessibility tree) ----------------------------------------

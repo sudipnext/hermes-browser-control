@@ -1,7 +1,8 @@
 import { ErrorCodes, MAX_SCREENSHOT_PIXELS, MethodError } from "@hermes-browser-control/shared";
 import { describe, expect, it } from "vitest";
 import type { DebuggerSessions } from "../src/debugger.js";
-import { InputController } from "../src/input.js";
+import type { DrawState, EnsureDrawingOptions } from "../src/drawing.js";
+import { InputController, NOT_DRAWING_NOTE } from "../src/input.js";
 import { bytesToBase64, imageMimeType, type ImageJob } from "../src/screenshot-image.js";
 
 /** Just enough of a PNG for imageDimensions: signature + IHDR. */
@@ -46,6 +47,8 @@ interface Setup {
   drawKickMs?: number;
   /** Whether attaching brought up the debugging banner, and how long ago (ms). */
   banner?: { shown: boolean; attachedFor: number };
+  /** What ensureDrawing reports (default: no ensureDrawing at all). */
+  draw?: DrawState;
 }
 
 function setup(s: Setup = {}) {
@@ -55,6 +58,7 @@ function setup(s: Setup = {}) {
   const sent: { method: string; params?: Record<string, unknown> }[] = [];
   const jobs: ImageJob[] = [];
   let captureCount = 0;
+  const drawCalls: { tabId: number; options: EnsureDrawingOptions }[] = [];
   const sessions = {
     ensureAttached: async () => {},
     emulateFocus: async (tabId: number) => {
@@ -69,6 +73,8 @@ function setup(s: Setup = {}) {
           if (s.measureHangs) return never();
           return { cssVisualViewport: { pageX: 0, pageY: 300, clientWidth: css.width, clientHeight: css.height } };
         case "Runtime.evaluate":
+          // The focused-field check before typing: nothing focused.
+          if (String(params?.expression).includes("activeElement")) return { result: { value: null } };
           return { result: { value: { dpr, visibility: s.visibility ?? "visible" } } };
         case "Page.captureScreenshot": {
           const p = (params ?? {}) as CaptureParams;
@@ -89,6 +95,14 @@ function setup(s: Setup = {}) {
     drawKickMs: s.drawKickMs ?? 250,
     measureTimeoutMs: 50,
     tabView: async () => ({ active: s.active ?? true, windowState: s.windowState ?? "normal" }),
+    ...(s.draw
+      ? {
+          ensureDrawing: async (tabId: number, options: EnsureDrawingOptions) => {
+            drawCalls.push({ tabId, options });
+            return s.draw!;
+          },
+        }
+      : {}),
     processImage: async (job) => {
       jobs.push(job);
       return `out-${job.width}x${job.height}`;
@@ -97,7 +111,7 @@ function setup(s: Setup = {}) {
   const captures = () => sent.filter((c) => c.method === "Page.captureScreenshot");
   const draws = () => captures().filter((c) => c.params?.quality === 1);
   const emulation = () => sent.filter((c) => c.method.startsWith("Emulation."));
-  return { input, sent, jobs, captures, draws, emulation };
+  return { input, sent, jobs, captures, draws, emulation, drawCalls };
 }
 
 // 1000x700 CSS at DPR 2 = 2000x1400 device px = 2.8 MP; scaled by
@@ -332,6 +346,76 @@ describe("InputController.screenshot", () => {
       const err = await t.input.screenshot({}).catch((e: unknown) => e);
       expect(err).toMatchObject({ code: ErrorCodes.WindowMinimized });
       expect((err as Error).message).toMatch(/minimized window.*restore the window.*read_page/);
+    });
+  });
+
+  describe("a tab Chrome isn't drawing", () => {
+    it("checks before capturing, without asking to switch tabs", async () => {
+      const t = setup({ draw: { drawing: true, focusedWindow: false } });
+      const shot = await t.input.screenshot({});
+      expect(t.drawCalls).toEqual([{ tabId: 7, options: { activate: false } }]);
+      expect(shot.focusedWindow).toBeUndefined();
+    });
+
+    it("reports that the window was brought to the front", async () => {
+      const t = setup({ draw: { drawing: true, focusedWindow: true } });
+      await expect(t.input.screenshot({})).resolves.toMatchObject({ ...FULL, focusedWindow: true });
+      const u = FULL.width / 1000;
+      await expect(t.input.screenshot({ region: { x: 0, y: 0, width: 100 * u, height: 100 * u } })).resolves.toMatchObject({
+        focusedWindow: true,
+      });
+    });
+
+    it("fails fast with not_drawing when the window still doesn't draw", async () => {
+      const t = setup({ draw: { drawing: false, focusedWindow: true } });
+      const err = await t.input.screenshot({}).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: ErrorCodes.NotDrawing });
+      expect((err as Error).message).toMatch(/isn't drawing tab 7.*after Hermes asked to bring it to the front.*show the browser window/);
+      expect(t.captures()).toEqual([]);
+    });
+
+    it("says so when the window couldn't be raised at all", async () => {
+      const t = setup({ draw: { drawing: false, focusedWindow: false } });
+      const err = await t.input.screenshot({}).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: ErrorCodes.NotDrawing, message: /Hermes couldn't bring it to the front/ });
+    });
+
+    it("captures as before when the check can't tell (background tab)", async () => {
+      const t = setup({ active: false, draw: { drawing: null, focusedWindow: false } });
+      await expect(t.input.screenshot({})).resolves.toMatchObject(FULL);
+      expect(t.draws()).toHaveLength(1);
+    });
+
+    it("gets the tab drawn before every kind of input, asking to activate it", async () => {
+      const t = setup({ draw: { drawing: true, focusedWindow: true } });
+      await t.input.screenshot({});
+      const results = [
+        await t.input.click({ x: 10, y: 10 }),
+        await t.input.mouseMove({ x: 10, y: 10 }),
+        await t.input.drag({ fromX: 10, fromY: 10, toX: 20, toY: 20, steps: 1 }),
+        await t.input.scroll({ x: 10, y: 10, deltaY: 100 }),
+        await t.input.type({ text: "hi" }),
+        await t.input.key({ keys: "Enter" }),
+      ];
+      expect(t.drawCalls.slice(1).map((c) => c.options)).toEqual(Array(6).fill({ activate: true }));
+      for (const result of results) expect(result).toMatchObject({ tabId: 7, focusedWindow: true });
+      for (const result of results) expect(result).not.toHaveProperty("note");
+    });
+
+    it("still delivers input when the tab doesn't draw, with a note", async () => {
+      const t = setup({ draw: { drawing: false, focusedWindow: true } });
+      await t.input.screenshot({}).catch(() => {});
+      // No screenshot geometry yet: click by measuring.
+      const click = await t.input.click({ x: 10, y: 10 });
+      expect(click).toMatchObject({ note: NOT_DRAWING_NOTE, focusedWindow: true });
+      expect(t.sent.some((c) => c.method === "Input.dispatchMouseEvent")).toBe(true);
+      await expect(t.input.key({ keys: "Enter" })).resolves.toMatchObject({ note: NOT_DRAWING_NOTE });
+    });
+
+    it("adds nothing to input results when the tab draws", async () => {
+      const t = setup({ draw: { drawing: true, focusedWindow: false } });
+      await t.input.screenshot({});
+      expect(await t.input.click({ x: 10, y: 10 })).toEqual({ tabId: 7, x: expect.any(Number), y: expect.any(Number) });
     });
   });
 

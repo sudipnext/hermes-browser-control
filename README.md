@@ -180,13 +180,21 @@ for each failure:
 - **A tool returns `page_unresponsive`.** The page's renderer doesn't answer: either a
   navigation never committed (the extension already tried stopping it), or a script is
   stuck. Reload the tab or navigate elsewhere.
+- **The browser window jumps to the front.** That's on purpose: Chrome draws nothing
+  for a window covered by another one (screenshots time out, clicks take ~5 s each), so
+  when Hermes needs to see or act on a tab Chrome isn't drawing, it brings the window
+  to the front (and, for input, makes the tab active). The tool result then says
+  `focusedWindow: true`. A window you can see, even unfocused, is left alone.
+- **`screenshot` returns `not_drawing`.** Chrome still drew nothing after Hermes asked
+  to bring the window to the front (some window managers refuse to raise windows).
+  Show the browser window yourself and try again. Input still works meanwhile, slowly;
+  its result carries a note saying so.
 - **`screenshot` returns `tab_hidden`.** Chrome drew no frame of the tab in about 6 s.
-  Background tabs and covered windows normally work (Chrome is asked to draw them
-  without switching tabs), so this points at a stalled page or a window Chrome stopped
-  drawing. Try again, then bring the window to the front; Hermes won't switch tabs or
-  raise the window by itself.
+  Background tabs normally work (Chrome is asked to draw them without switching tabs),
+  so this points at a stalled page. Try again, then bring the window to the front.
 - **`screenshot` returns `window_minimized`.** Chrome draws nothing in a minimized
-  window. Restore it; `read_page` and `get_text` work meanwhile.
+  window, and the window stayed minimized after Hermes tried to restore it. Restore it;
+  `read_page` and `get_text` work meanwhile.
 
 ## Architecture
 
@@ -322,13 +330,22 @@ latest full screenshot; the extension maps them to CSS pixels (devicePixelRatio 
 downscale). If the user clicks Cancel on Chrome's debugging banner, the next call
 fails with `debugger_canceled` rather than silently reattaching.
 
-Screenshots never resize, activate or focus the tab: the extension captures the
-viewport as Chrome draws it (no CDP `clip`, which would make Chrome resize the page's
-view during the capture) and crops and downscales it itself. The only size change
-you'll see is Chrome's own "started debugging this browser" bar, shown while the
-debugger is attached (Cancel detaches). A tab that isn't showing (background tab,
-minimized or covered window) fails with `tab_hidden` instead of being brought to the
-front; `read_page` and `get_text` still work there.
+Screenshots never resize or activate the tab: the extension captures the viewport as
+Chrome draws it (no CDP `clip`, which would make Chrome resize the page's view during
+the capture) and crops and downscales it itself. The only size change you'll see is
+Chrome's own "started debugging this browser" bar, shown while the debugger is
+attached (Cancel detaches). A background tab is captured where it is, without
+switching tabs.
+
+Before a screenshot or any input (click, type, key, mouse_move, scroll, drag) the
+extension checks that Chrome draws the tab: one `requestAnimationFrame` in the page,
+given 150 ms (a positive answer is trusted for 1 s). A window covered by another one
+gets no frames although the page still reports itself visible and focused, so if no
+frame comes, the extension brings the window to the front with `chrome.windows.update`
+(restoring it if minimized; for input it also makes the tab active) and probes again
+for up to 1.5 s. The result then carries `focusedWindow: true`. If it still doesn't
+draw, a screenshot fails at once with `not_drawing` and input goes ahead with a note.
+Reading tools (`read_page`, `get_text`, `find`, `js`) never do this.
 
 `read_page` builds its tree from `Accessibility.getFullAXTree` for the main frame and
 every same-process iframe (cross-origin iframes are marked "not expanded"), measures

@@ -146,6 +146,11 @@ export const ErrorCodes = {
   TabHidden: "tab_hidden",
   /** A screenshot of a tab whose window is minimized: Chrome draws nothing there. */
   WindowMinimized: "window_minimized",
+  /**
+   * A screenshot of a tab Chrome isn't drawing (window covered), even after
+   * Hermes tried to bring its window to the front.
+   */
+  NotDrawing: "not_drawing",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
   /** The tool exists, but the Firefox extension can't do it yet. */
