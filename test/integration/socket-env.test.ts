@@ -60,11 +60,13 @@ describe.skipIf(!chromeAvailable || uid === undefined)("socket path without XDG_
     expect(r.stdout).toMatch(/✓ extension: connected/);
   });
 
-  it("the Chrome host also answers on the 0.1.3 socket name", async () => {
+  it("the Chrome host also answers on its socket names from before the rename and 0.1.3", async () => {
     // One client at a time: let the MCP server from the first test go.
     await client?.close();
     client = undefined;
-    const reply = await socketRequest(join(runtime, "hermes-browser-control.sock"), { id: "old-1", method: "ping" });
-    expect(reply).toMatchObject({ id: "old-1", result: { pong: true, browser: "chrome" } });
+    for (const name of ["hermes-chrome-control-chrome.sock", "hermes-chrome-control.sock"]) {
+      const reply = await socketRequest(join(runtime, name), { id: "old-1", method: "ping" });
+      expect(reply, name).toMatchObject({ id: "old-1", result: { pong: true, browser: "chrome" } });
+    }
   });
 });

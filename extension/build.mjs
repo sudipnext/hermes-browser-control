@@ -27,7 +27,7 @@ const FIREFOX_UPDATE_URL = "https://github.com/sudipnext/hermes-chrome-control/r
 
 /** The add-on's name in Firefox and on addons.mozilla.org (Chrome keeps "Hermes Browser Control"). */
 export const FIREFOX_NAME = "Browser Control for Hermes Agent";
-const FIREFOX_DESCRIPTION = 'Lets Hermes Agent drive Firefox, in the "Hermes" tab group only. Needs the Hermes native host from the installer.';
+const FIREFOX_DESCRIPTION = 'Lets your local Hermes Agent use Firefox, signed in as you, in the "Hermes" tab group only. Needs the native host installer.';
 const HOMEPAGE = "https://github.com/sudipnext/hermes-chrome-control";
 
 /**

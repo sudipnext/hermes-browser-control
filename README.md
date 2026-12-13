@@ -1,14 +1,38 @@
 <img src="extension/icons/icon-128.png" width="96" height="96" alt="">
 
-# hermes-browser-control
+# Hermes Browser Control
 
-Lets [Hermes](https://hermes-agent.nousresearch.com) drive your real Chrome: a
-visible pointer, screenshots, clicks, typing, scrolling and page reading, in the
-browser you already use and are signed in to.
+Lets the [Hermes](https://hermes-agent.nousresearch.com) agent use your real,
+signed-in Chrome or Firefox: open and switch tabs, read pages, click, type, scroll,
+fill in forms and take screenshots, in the browser you already use, with your
+logins, cookies and extensions.
 
-Built from public Chrome extension APIs. The design takes ideas from how Claude in
+- **How it works.** Everything stays on your computer. A browser extension talks to
+  a native messaging host, which talks to an MCP server that Hermes starts, over a
+  unix socket only your user can open. There is no cloud relay, no account and no
+  open network port.
+- **Where it acts.** Only in tabs in a tab group named "Hermes"; your other tabs are
+  invisible to it. The first action on each new site asks you (allow once, always,
+  or deny), and a block list keeps it off banking, payment, password manager and
+  browser pages by default.
+- **What you see.** A controlled tab shows the agent's cursor, a glow while it works,
+  and a control bar with Pause and Stop. You can stop it, or take over the tab, at
+  any time.
+- **Who it's for.** Hermes users who want the agent to do things on sites they are
+  already signed in to, while watching it and keeping the final say.
+- **How it differs from headless automation.** Tools like Playwright or Puppeteer
+  usually start a fresh browser with an empty profile, so the agent has to log in
+  (or can't, behind 2FA and bot checks). Here the agent works in your own profile,
+  visibly, and you can step in.
+
+Supports Chrome (and Chromium, Brave, Edge) and Firefox 139+, on Linux and macOS.
+Built from public browser extension APIs. The design takes ideas from how Claude in
 Chrome and the Codex browser extension behave from the outside; it contains no code
 from either.
+
+This project was called **hermes-chrome-control** before it supported Firefox. The
+installer migrates an older install (see [Update](#update)); the GitHub repository
+keeps its old name for now.
 
 ## Install (2 minutes)
 
@@ -90,6 +114,17 @@ the signed add-on by itself from the latest release (about:addons → gear menu 
 for Updates* does it now). `--version vX.Y.Z` installs a specific release, including an
 older one.
 
+**From hermes-chrome-control (0.2.x and older).** The same command migrates it: after
+installing into `~/.local/share/hermes-browser-control`, it removes the old host
+manifests (`com.sudipnext.hermes_chrome_control.json`), the old log directory and the
+old install directory, which becomes a link to the new one so Chrome keeps loading the
+unpacked extension from where you loaded it. The Hermes entry `chrome-control` is
+replaced by `browser-control`, so the tools are now named `mcp_browser_control_<tool>`.
+`hermes-chrome-control` stays as an alias of the `hermes-browser-control` command, and
+the `HERMES_CHROME_CONTROL_*` environment variables still work. Reload the extension in
+Chrome, and in Firefox let the add-on update (until it does, it looks for the host under
+its old name).
+
 ## Uninstall
 
 ```sh
@@ -123,7 +158,7 @@ for each failure:
 
 - **"Chrome extension not connected"** from every tool, or the toolbar badge shows
   **off**. Open the extension's service worker console (`chrome://extensions` → Hermes
-  Chrome Control → *service worker*) and look for `native host disconnected`:
+  Browser Control → *service worker*) and look for `native host disconnected`:
   - *Specified native messaging host not found*: the host manifest isn't where this
     browser looks. Re-run the installer (start the browser once first, so its profile
     directory exists). Snap and Flatpak browsers use their own config directories and
@@ -170,15 +205,19 @@ pairing token.
 Each browser has its own socket, `hermes-browser-control-chrome.sock` and
 `hermes-browser-control-firefox.sock`, in `$XDG_RUNTIME_DIR`. The native host learns which
 browser started it from its arguments (Firefox passes the add-on ID, Chrome the
-extension origin). For one release the Chrome host also answers on the 0.1.3 name
-`hermes-browser-control.sock`. Chrome starts the
+extension origin). Each host also answers on its name from before the rename,
+`hermes-chrome-control-<browser>.sock`, and the Chrome host on the 0.1.3 name
+`hermes-chrome-control.sock`, so an older MCP server still finds it; the MCP server
+falls back to those names to reach an older host. Chrome starts the
 host with that variable set, but an MCP client may start the server without it
 (the MCP SDK's stdio transport passes only `HOME`, `PATH`, `SHELL`, `TERM`, `USER` and
 `LOGNAME` by default), so both sides fall back to `/run/user/<uid>` when it is a
 directory owned by you that only you can write to, and only then to a private
 `/tmp/hermes-browser-control-<uid>/`. `HERMES_BROWSER_CONTROL_SOCKET_CHROME` and
 `HERMES_BROWSER_CONTROL_SOCKET_FIREFOX` override the paths for both sides
-(`HERMES_BROWSER_CONTROL_SOCKET` still names the Chrome socket).
+(`HERMES_BROWSER_CONTROL_SOCKET` still names the Chrome socket). Every
+`HERMES_BROWSER_CONTROL_*` variable is still read under its name from before the
+rename, `HERMES_CHROME_CONTROL_*`, when the new one isn't set.
 
 Shared message shapes (`shared/`): request `{id, method, params}`, response
 `{id, result}` or `{id, error: {code, message}}`, event `{event, data}`. Between the
@@ -233,8 +272,8 @@ no method to write and the page-world `js` tool can't reach.
 
 ## Tool reference
 
-Hermes names the tools `mcp_chrome_control_<tool>` (`mcp_chrome_control_screenshot`,
-...). The MCP server connects to the socket on the first tool call and reconnects after
+Hermes names the tools `mcp_browser_control_<tool>` (`mcp_browser_control_screenshot`,
+...; `mcp_chrome_control_<tool>` before the rename). The MCP server connects to the socket on the first tool call and reconnects after
 Chrome restarts; the `status` tool reports whether the extension answers.
 
 Coordinates (`x`, `y`, ...) are pixels of the tab's latest screenshot; `ref` is an
