@@ -21,6 +21,7 @@ const NOTHING_HAPPENED: Record<string, string> = {
   tab_create: "No tab was opened.",
   tab_close: "No tab was closed.",
   tab_select: "The active tab did not change.",
+  batch: "No step ran.",
 };
 
 /** Tools that only look: whatever went wrong, they changed nothing. */

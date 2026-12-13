@@ -10,6 +10,10 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
   APPROVAL_TIMEOUT_MS,
+  BATCH_MAX_STEPS,
+  type BatchParams,
+  type BatchResult,
+  type BatchStep,
   DEFAULT_JS_TIMEOUT_MS,
   DEFAULT_NAVIGATION_TIMEOUT_MS,
   EFFECTS_BRIEF_LINES,
@@ -40,6 +44,7 @@ import {
 } from "@hermes-browser-control/shared";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { SocketBridge } from "./bridge.js";
+import { renderBatch } from "./batch-text.js";
 import { renderEffects } from "./effects-text.js";
 import { formatToolError, toolErrorParts } from "./errors.js";
 import { BrowserRouter, NO_BROWSER_MESSAGE } from "./router.js";
@@ -362,17 +367,7 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
         "which is often fine: check with find or get_text instead of waiting. Refs from earlier read_page calls " +
         "die with the old page. data: URLs only open with tab_create. The Effects report lists what is in view on the " +
         "new page, with refs.",
-      inputSchema: {
-        url: z
-          .string()
-          .optional()
-          .describe("URL to load (http, https or file; a bare host gets https://, localhost gets http://). For data: URLs use tab_create."),
-        action: z.enum(["back", "forward", "reload"]).optional().describe("History action instead of a URL"),
-        tabId: tabId.optional().describe("Tab to navigate; defaults to the active tab of the Hermes group"),
-        timeoutMs,
-        settle,
-        report,
-      },
+      inputSchema: navigateSchema,
     },
     (args) => call(() => bridge.request(Methods.Navigate, args, { timeoutMs: replyTimeout(args.timeoutMs) })),
   );
@@ -380,6 +375,7 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
   registerInputTools(server, bridge);
   registerPageTools(server, bridge);
   registerScriptTools(server, bridge, dialogs);
+  registerBatchTool(server, bridge);
 }
 
 function registerScriptTools(server: McpServer, bridge: BrowserRouter, dialogs: DialogTracker): void {
@@ -560,24 +556,9 @@ function registerPageTools(server: McpServer, bridge: BrowserRouter): void {
         "field. Use type instead when a site reacts to keystrokes (autocomplete, search-as-you-type). Password, card " +
         "and one-time-code fields are refused: the user fills those. Returns the control's ref, role, name and new " +
         `value, and ${EFFECTS_NOTE}`,
-      inputSchema: {
-        ref: ref("Control", false),
-        target: target('Control, e.g. { label: "Email" } or { role: "combobox", name: "Size" },'),
-        value: z
-          .union([z.string(), z.number(), z.boolean(), z.array(z.string())])
-          .describe("Option value/label, true/false, or text"),
-        tabId: inputTabId,
-        settle,
-        report,
-      },
+      inputSchema: formInputSchema,
     },
-    (args) =>
-      checked(
-        (args.ref === undefined) === (args.target === undefined)
-          ? "pass either ref or target (one of the two)"
-          : emptyTarget(args.target, "target"),
-        () => bridge.request(Methods.FormInput, args, ACT_OPTIONS),
-      ),
+    (args) => checked(formInputCheck(args), () => bridge.request(Methods.FormInput, args, ACT_OPTIONS)),
   );
 }
 
@@ -690,18 +671,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
       description:
         `Click a point or element in a Hermes tab. ${coordsNote} Returns, once the page settled, the point clicked ` +
         `and ${EFFECTS_NOTE} Avoid clicks likely to open an alert/confirm unless the task needs them.`,
-      inputSchema: {
-        x: coord("X"),
-        y: coord("Y"),
-        ref: ref(),
-        target: target(),
-        button: z.enum(["left", "right", "middle"]).optional().describe("Mouse button (default left)"),
-        clickCount: z.number().int().min(1).max(3).optional().describe("2 = double click, 3 = triple click"),
-        modifiers: z.string().optional().describe('Keys held during the click, e.g. "ctrl" or "shift+ctrl"'),
-        tabId: inputTabId,
-        settle,
-        report,
-      },
+      inputSchema: clickSchema,
     },
     (args) => checked(targetError(args), () => bridge.request(Methods.Click, args, ACT_OPTIONS)),
   );
@@ -712,7 +682,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
       description:
         `Move the mouse to a point or element in a Hermes tab, to hover (menus, tooltips). ${coordsNote} Returns ` +
         `the point and ${EFFECTS_NOTE}`,
-      inputSchema: { x: coord("X"), y: coord("Y"), ref: ref(), target: target(), tabId: inputTabId, report },
+      inputSchema: mouseMoveSchema,
     },
     (args) => checked(targetError(args), () => bridge.request(Methods.MouseMove, args, ACT_OPTIONS)),
   );
@@ -755,23 +725,9 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         "deltaY > 0 scrolls down, deltaX > 0 right, in CSS pixels; with a ref or target and no delta, scrolls it " +
         "into view. Actions and read_page already cover the whole page: scroll only to load more or to look. " +
         "Returns an Effects report (see click).",
-      inputSchema: {
-        x: coord("X"),
-        y: coord("Y"),
-        ref: ref(),
-        target: target(),
-        deltaX: z.number().optional().describe("Horizontal scroll amount in CSS px"),
-        deltaY: z.number().optional().describe("Vertical scroll amount in CSS px"),
-        tabId: inputTabId,
-        settle,
-        report,
-      },
+      inputSchema: scrollSchema,
     },
-    (args) =>
-      checked(
-        args.deltaX || args.deltaY || args.ref !== undefined || args.target !== undefined ? targetError(args) : "pass a non-zero deltaX or deltaY, or a ref or target to scroll into view",
-        () => bridge.request(Methods.Scroll, args, ACT_OPTIONS),
-      ),
+    (args) => checked(scrollCheck(args), () => bridge.request(Methods.Scroll, args, ACT_OPTIONS)),
   );
 
   server.registerTool(
@@ -782,21 +738,9 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         "else into the focused element. Text is inserted where the cursor is; to replace a field's value use form_input, or " +
         'key "ctrl+a" first. Use key for Enter, Tab and shortcuts. Never type passwords, card numbers or codes: ' +
         `such fields are refused, and the user enters them. Returns ${EFFECTS_NOTE}`,
-      inputSchema: {
-        text: z.string().min(1).describe("Text to insert"),
-        ref: ref("Field to click and type into (optional):", false),
-        target: target("Field to click and type into (optional), e.g. { label: \"Email\" },"),
-        tabId: inputTabId,
-        settle,
-        report,
-      },
+      inputSchema: typeSchema,
     },
-    (args) =>
-      checked(
-        args.ref !== undefined && args.target !== undefined ? "pass either ref or target, not both" : emptyTarget(args.target, "target"),
-        () =>
-        bridge.request(Methods.Type, args, ACT_OPTIONS),
-      ),
+    (args) => checked(typeCheck(args), () => bridge.request(Methods.Type, args, ACT_OPTIONS)),
   );
 
   server.registerTool(
@@ -807,7 +751,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         '"ctrl+a", "shift+Tab", "ctrl+a Delete". Modifiers: ctrl, shift, alt, meta (cmd). Named keys: Enter, Tab, ' +
         "Escape, Backspace, Delete, Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12; or a single " +
         `character. Use type for text. Returns ${EFFECTS_NOTE}`,
-      inputSchema: { keys: z.string().min(1).describe("Key combos separated by spaces"), tabId: inputTabId, settle, report },
+      inputSchema: keySchema,
     },
     (args) => call(() => bridge.request(Methods.Key, args, ACT_OPTIONS)),
   );
@@ -823,28 +767,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         "substring, a glob with * over the whole URL, or /regex/. Returns what matched and elapsedMs. After " +
         `timeoutMs (default ${DEFAULT_WAIT_FOR_TIMEOUT_MS}) it fails with wait_timeout, showing the url, title and ` +
         "text near the expected content. Changes nothing in the page.",
-      inputSchema: {
-        text: z.string().min(1).optional().describe("Visible text that must appear"),
-        textGone: z.string().min(1).optional().describe("Visible text that must disappear (e.g. \"Loading\")"),
-        selector: z.string().min(1).optional().describe("CSS selector that must match a visible element"),
-        selectorGone: z.string().min(1).optional().describe("CSS selector that must match no visible element (a spinner)"),
-        ref: ref("Element that must be visible:", false),
-        refGone: ref("Element that must be removed or hidden:", false),
-        url: z.string().min(1).optional().describe('URL substring, glob ("*/orders/*") or /regex/ the tab must be at'),
-        title: z.string().min(1).optional().describe("Substring the page title must contain"),
-        networkIdle: z
-          .boolean()
-          .optional()
-          .describe(`true: also wait until no request was in flight for ${NETWORK_IDLE_MS} ms`),
-        timeoutMs: z
-          .number()
-          .int()
-          .min(1)
-          .max(MAX_WAIT_FOR_TIMEOUT_MS)
-          .optional()
-          .describe(`Give up after this many ms (default ${DEFAULT_WAIT_FOR_TIMEOUT_MS}, at most ${MAX_WAIT_FOR_TIMEOUT_MS})`),
-        tabId: pageTabId,
-      },
+      inputSchema: waitForSchema,
     },
     async (args) => {
       try {
@@ -870,6 +793,255 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     async ({ ms }) => {
       await new Promise((r) => setTimeout(r, ms));
       return ok({ waited: ms });
+    },
+  );
+}
+
+// --- Step tools: schemas and checks shared by the standalone tools and batch ----------
+
+const navigateSchema = {
+  url: z
+    .string()
+    .optional()
+    .describe("URL to load (http, https or file; a bare host gets https://, localhost gets http://). For data: URLs use tab_create."),
+  action: z.enum(["back", "forward", "reload"]).optional().describe("History action instead of a URL"),
+  tabId: tabId.optional().describe("Tab to navigate; defaults to the active tab of the Hermes group"),
+  timeoutMs,
+  settle,
+  report,
+};
+
+const clickSchema = {
+  x: coord("X"),
+  y: coord("Y"),
+  ref: ref(),
+  target: target(),
+  button: z.enum(["left", "right", "middle"]).optional().describe("Mouse button (default left)"),
+  clickCount: z.number().int().min(1).max(3).optional().describe("2 = double click, 3 = triple click"),
+  modifiers: z.string().optional().describe('Keys held during the click, e.g. "ctrl" or "shift+ctrl"'),
+  tabId: inputTabId,
+  settle,
+  report,
+};
+
+const mouseMoveSchema = { x: coord("X"), y: coord("Y"), ref: ref(), target: target(), tabId: inputTabId, report };
+
+const scrollSchema = {
+  x: coord("X"),
+  y: coord("Y"),
+  ref: ref(),
+  target: target(),
+  deltaX: z.number().optional().describe("Horizontal scroll amount in CSS px"),
+  deltaY: z.number().optional().describe("Vertical scroll amount in CSS px"),
+  tabId: inputTabId,
+  settle,
+  report,
+};
+
+const typeSchema = {
+  text: z.string().min(1).describe("Text to insert"),
+  ref: ref("Field to click and type into (optional):", false),
+  target: target("Field to click and type into (optional), e.g. { label: \"Email\" },"),
+  tabId: inputTabId,
+  settle,
+  report,
+};
+
+const keySchema = { keys: z.string().min(1).describe("Key combos separated by spaces"), tabId: inputTabId, settle, report };
+
+const formInputSchema = {
+  ref: ref("Control", false),
+  target: target('Control, e.g. { label: "Email" } or { role: "combobox", name: "Size" },'),
+  value: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).describe("Option value/label, true/false, or text"),
+  tabId: inputTabId,
+  settle,
+  report,
+};
+
+const waitForSchema = {
+  text: z.string().min(1).optional().describe("Visible text that must appear"),
+  textGone: z.string().min(1).optional().describe("Visible text that must disappear (e.g. \"Loading\")"),
+  selector: z.string().min(1).optional().describe("CSS selector that must match a visible element"),
+  selectorGone: z.string().min(1).optional().describe("CSS selector that must match no visible element (a spinner)"),
+  ref: ref("Element that must be visible:", false),
+  refGone: ref("Element that must be removed or hidden:", false),
+  url: z.string().min(1).optional().describe('URL substring, glob ("*/orders/*") or /regex/ the tab must be at'),
+  title: z.string().min(1).optional().describe("Substring the page title must contain"),
+  networkIdle: z
+    .boolean()
+    .optional()
+    .describe(`true: also wait until no request was in flight for ${NETWORK_IDLE_MS} ms`),
+  timeoutMs: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_WAIT_FOR_TIMEOUT_MS)
+    .optional()
+    .describe(`Give up after this many ms (default ${DEFAULT_WAIT_FOR_TIMEOUT_MS}, at most ${MAX_WAIT_FOR_TIMEOUT_MS})`),
+  tabId: pageTabId,
+};
+
+type Args = Record<string, unknown> & { x?: number; y?: number; ref?: string; target?: unknown };
+
+function scrollCheck(args: Args & { deltaX?: number; deltaY?: number }): string | undefined {
+  return args.deltaX || args.deltaY || args.ref !== undefined || args.target !== undefined
+    ? targetError(args)
+    : "pass a non-zero deltaX or deltaY, or a ref or target to scroll into view";
+}
+
+function typeCheck(args: Args): string | undefined {
+  return args.ref !== undefined && args.target !== undefined ? "pass either ref or target, not both" : emptyTarget(args.target, "target");
+}
+
+function formInputCheck(args: Args): string | undefined {
+  return (args.ref === undefined) === (args.target === undefined)
+    ? "pass either ref or target (one of the two)"
+    : emptyTarget(args.target, "target");
+}
+
+function navigateCheck(args: Args): string | undefined {
+  return (args.url === undefined) === (args.action === undefined) ? "pass exactly one of url or action" : undefined;
+}
+
+function waitForCheck(args: Args): string | undefined {
+  try {
+    parseWaitFor(args);
+    return undefined;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+interface StepTool {
+  method: string;
+  schema: z.ZodRawShape;
+  check?: (args: Args) => string | undefined;
+  /** How long the server waits for this step's reply. */
+  replyMs: (args: Args) => number;
+}
+
+/** Without report: a batch has one effects report, set on the batch. */
+const stepSchema = (shape: z.ZodRawShape): z.ZodRawShape => {
+  const { report: _report, ...rest } = shape;
+  return rest;
+};
+
+const ACT_STEP_MS = 30_000;
+
+/** The tools a batch step may use. */
+const STEP_TOOLS: Record<string, StepTool> = {
+  click: { method: Methods.Click, schema: stepSchema(clickSchema), check: (a) => targetError(a), replyMs: () => ACT_STEP_MS },
+  type: { method: Methods.Type, schema: stepSchema(typeSchema), check: typeCheck, replyMs: () => ACT_STEP_MS },
+  key: { method: Methods.Key, schema: stepSchema(keySchema), replyMs: () => ACT_STEP_MS },
+  mouse_move: { method: Methods.MouseMove, schema: stepSchema(mouseMoveSchema), check: (a) => targetError(a), replyMs: () => ACT_STEP_MS },
+  scroll: { method: Methods.Scroll, schema: stepSchema(scrollSchema), check: scrollCheck, replyMs: () => ACT_STEP_MS },
+  form_input: { method: Methods.FormInput, schema: stepSchema(formInputSchema), check: formInputCheck, replyMs: () => ACT_STEP_MS },
+  navigate: {
+    method: Methods.Navigate,
+    schema: stepSchema(navigateSchema),
+    check: navigateCheck,
+    replyMs: (a) => replyTimeout(a.timeoutMs as number | undefined) + 10_000,
+  },
+  wait_for: {
+    method: Methods.WaitFor,
+    schema: waitForSchema,
+    check: waitForCheck,
+    replyMs: (a) => ((a.timeoutMs as number | undefined) ?? DEFAULT_WAIT_FOR_TIMEOUT_MS) + REPLY_MARGIN_MS,
+  },
+  tab_select: { method: Methods.TabSelect, schema: { tabId }, replyMs: () => STATUS_TIMEOUT_MS },
+};
+
+export const BATCH_TOOLS = Object.keys(STEP_TOOLS) as [string, ...string[]];
+
+/** "step 2 (click): target.text: Too small" from a zod error. */
+function zodProblem(err: z.ZodError): string {
+  const issue = err.issues[0];
+  if (!issue) return "invalid arguments";
+  const path = issue.path.map(String).join(".");
+  return `${path ? `${path}: ` : ""}${issue.message}`;
+}
+
+/**
+ * Check every step's arguments as its standalone tool would (plus unknown
+ * keys, which the batch refuses). Returns the steps to send, or the first
+ * problem.
+ */
+export function checkBatchSteps(
+  steps: Array<{ tool: string; args?: Record<string, unknown> }>,
+): { steps: BatchStep[]; replyMs: number } | { problem: string } {
+  const out: BatchStep[] = [];
+  let replyMs = 0;
+  for (const [i, step] of steps.entries()) {
+    const spec = STEP_TOOLS[step.tool];
+    const name = `step ${i + 1} (${step.tool})`;
+    if (!spec) return { problem: `${name}: a batch step is one of ${BATCH_TOOLS.join(", ")}` };
+    const args = step.args ?? {};
+    if ("report" in args) return { problem: `${name}: report is set once on the batch, not per step` };
+    if ("browser" in args) return { problem: `${name}: browser is set once on the batch, not per step` };
+    const parsed = z.object(spec.schema).strict().safeParse(args);
+    if (!parsed.success) return { problem: `${name}: ${zodProblem(parsed.error)}` };
+    const problem = spec.check?.(parsed.data as Args);
+    if (problem) return { problem: `${name}: ${problem}` };
+    out.push({ tool: step.tool, method: spec.method, params: parsed.data as Record<string, unknown> });
+    replyMs += spec.replyMs(parsed.data as Args);
+  }
+  return { steps: out, replyMs };
+}
+
+function registerBatchTool(server: McpServer, bridge: BrowserRouter): void {
+  server.registerTool(
+    "batch",
+    {
+      description:
+        `Run up to ${BATCH_MAX_STEPS} known steps at once. Each step is { tool, args } for click, type, key, ` +
+        "mouse_move, scroll, form_input, navigate, wait_for or tab_select, with that tool's args. Use it when you already " +
+        "know the next steps (a form, a fixed menu path), not for steps that depend on what the page will " +
+        "show. All steps are checked first (args, tabs, blocked sites, site approval): on a problem, none run. " +
+        "Steps run in order (each settles) and stop at the first error, a JS dialog, or a URL change by any step but " +
+        "navigate (unless stopOnNavigation is false). x/y are read when the step runs: prefer refs and " +
+        "targets. Returns a line per step, then one Effects report.",
+      inputSchema: {
+        steps: z
+          .array(
+            z
+              .object({
+                tool: z.enum(BATCH_TOOLS).describe("The tool this step calls"),
+                args: z.record(z.string(), z.unknown()).optional().describe("Its arguments, as for the tool itself (no report or browser)"),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(BATCH_MAX_STEPS)
+          .describe('In order, e.g. [{ tool: "form_input", args: { target: { label: "Email" }, value: "a@b.c" } }, { tool: "click", args: { target: { text: "Sign up" } } }]'),
+        tabId: inputTabId.describe("Tab for steps without their own tabId (after a tab_select step: that tab); defaults to the active Hermes tab"),
+        stopOnNavigation: z
+          .boolean()
+          .optional()
+          .describe("Default true: stop when a step other than navigate changes the tab's URL. false when a step is meant to load the next page."),
+        report,
+      },
+    },
+    async ({ steps, tabId: batchTab, stopOnNavigation, report: mode }): Promise<CallToolResult> => {
+      const checkedSteps = checkBatchSteps(steps);
+      if ("problem" in checkedSteps) return fail(invalidArgs(checkedSteps.problem));
+      const params: BatchParams = {
+        steps: checkedSteps.steps,
+        ...(batchTab !== undefined ? { tabId: batchTab } : {}),
+        ...(stopOnNavigation !== undefined ? { stopOnNavigation } : {}),
+        ...(mode !== undefined ? { report: mode } : {}),
+      };
+      try {
+        const result = await bridge.request<BatchResult>(Methods.Batch, params, {
+          timeoutMs: APPROVAL_TIMEOUT_MS + checkedSteps.replyMs + REPLY_MARGIN_MS,
+        });
+        const out = renderBatch(result);
+        return {
+          content: [{ type: "text", text: out.text }, ...(out.effects ? [{ type: "text" as const, text: out.effects }] : [])],
+          ...(out.failed ? { isError: true } : {}),
+        };
+      } catch (err) {
+        return fail(err);
+      }
     },
   );
 }

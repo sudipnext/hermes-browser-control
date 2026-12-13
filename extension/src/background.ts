@@ -22,6 +22,7 @@ import {
 } from "@hermes-browser-control/shared";
 import { AgentControl, STOPPED_MESSAGE } from "./control.js";
 import type { Driver, DriverContext } from "./driver.js";
+import { runBatch } from "./batch.js";
 import { beginEffects, type EffectsEnv } from "./effects.js";
 import { createHandlers, dispatch } from "./handlers.js";
 import { NativeConnection } from "./native-connection.js";
@@ -248,6 +249,19 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       throw error;
     });
   }
+  // batch runs its steps through the gated handlers above, after checking them all.
+  handlers.set(Methods.Batch, (params) => {
+    const since = control.stopCount;
+    return runBatch(params, {
+      handlers,
+      checkpoint: () => control.checkpoint(since),
+      guard,
+      tabs,
+      unsupported: driver.unsupported,
+      ...(driver.effects ? { effects: (tabId: number, method: string, p: unknown) => startEffects(tabId, method, p) } : {}),
+      ...(driver.effects?.currentDialog ? { currentDialog: (tabId: number) => driver.effects!.currentDialog!(tabId) } : {}),
+    });
+  });
 
   let connected = false;
 

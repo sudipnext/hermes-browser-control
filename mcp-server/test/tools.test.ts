@@ -147,6 +147,7 @@ describe("MCP tools", () => {
         "form_input",
         "js",
         "dialog",
+        "batch",
       ].sort(),
     );
     const navigate = tools.find((t) => t.name === "navigate")!;

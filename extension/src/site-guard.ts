@@ -287,6 +287,18 @@ const ACTION_NAMES: Record<string, string> = {
   [Methods.Evaluate]: "run JavaScript",
 };
 
+/** Methods that act on a page, so need the user's approval of its site. */
+export const needsApproval = (method: string): boolean => GATES[method] === "act";
+
+/** Methods checked against the blocklist for the tab's page (reads and actions). */
+export const checksPage = (method: string): boolean => {
+  const gate = GATES[method];
+  return gate === "read" || gate === "act" || gate === "dialog";
+};
+
+/** How the approval prompt names a method: "Allow Hermes to <name> on <origin>?" */
+export const actionName = (method: string): string => ACTION_NAMES[method] ?? method;
+
 export interface GateTabs {
   resolveTab(tabId: unknown): Promise<{ id?: number; url?: string; pendingUrl?: string }>;
 }

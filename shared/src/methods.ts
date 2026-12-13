@@ -26,6 +26,7 @@ export const Methods = {
   Evaluate: "page.evaluate",
   Dialog: "page.dialog",
   WaitFor: "page.waitFor",
+  Batch: "batch.run",
 } as const;
 
 export interface TabInfo {
@@ -537,6 +538,66 @@ export interface InterruptedByDialogResult {
   tabId: number;
   dialog: DialogInfo;
   note: string;
+  effects?: Effects;
+}
+
+// --- batch ----------------------------------------------------------------------
+
+/** Most steps one batch may hold. */
+export const BATCH_MAX_STEPS = 20;
+
+/** Methods a batch step may call. */
+export const BATCH_METHODS: readonly string[] = [
+  Methods.Click,
+  Methods.Type,
+  Methods.Key,
+  Methods.MouseMove,
+  Methods.Scroll,
+  Methods.FormInput,
+  Methods.Navigate,
+  Methods.WaitFor,
+  Methods.TabSelect,
+];
+
+export interface BatchStep {
+  /** The MCP tool name, for messages ("step 2 (click): ..."). */
+  tool: string;
+  method: string;
+  params: Record<string, unknown>;
+}
+
+export interface BatchParams {
+  /** Steps without their own tabId act here (default: the active Hermes tab), or on the tab a tab_select step chose. */
+  tabId?: number;
+  steps: BatchStep[];
+  /** Default true: stop when a step that isn't navigate changes the tab's URL. */
+  stopOnNavigation?: boolean;
+  /** One effects report for the whole batch. */
+  report?: EffectsReport;
+}
+
+export type BatchStopReason = "error" | "dialog" | "navigation";
+
+export interface BatchStepOutcome {
+  /** 1-based. */
+  step: number;
+  tool: string;
+  status: "ok" | "error" | "skipped";
+  tabId?: number;
+  result?: unknown;
+  /** The step opened a JavaScript dialog (the batch stops there). */
+  dialog?: DialogInfo;
+  error?: { code: string; message: string; next?: string; effect?: "none" | "partial" | "unknown" };
+}
+
+export interface BatchResult {
+  /** The tab the batch started on (its effects are reported). */
+  tabId: number;
+  /** Steps that ran, including one that failed. */
+  ran: number;
+  total: number;
+  stopped?: { step: number; reason: BatchStopReason; from?: string; to?: string; dialog?: DialogInfo };
+  steps: BatchStepOutcome[];
   effects?: Effects;
 }
 

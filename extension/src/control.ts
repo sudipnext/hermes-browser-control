@@ -10,6 +10,7 @@
 //   the one after that runs normally.
 import {
   ErrorCodes,
+  MethodError,
   Methods,
   errorResponse,
   isRequest,
@@ -58,6 +59,7 @@ interface Pending {
 export class AgentControl {
   private paused = false;
   private stopUnreported = false;
+  private stops = 0;
   private readonly pending = new Set<Pending>();
   private readonly waiting: Array<() => void> = [];
   private readonly maxPauseWaitMs: number;
@@ -122,6 +124,36 @@ export class AgentControl {
     }
   }
 
+  /** How many times Stop was pressed; a long request remembers it to notice a Stop later. */
+  get stopCount(): number {
+    return this.stops;
+  }
+
+  /**
+   * Between the steps of a long request (batch): throws stopped_by_user if
+   * Stop was pressed since `since` (a stopCount), and waits out a pause like
+   * a new request would (failing with paused_by_user after the same wait).
+   */
+  async checkpoint(since: number): Promise<void> {
+    const stopped = () => new MethodError(ErrorCodes.StoppedByUser, STOPPED_MESSAGE);
+    if (this.stops !== since) throw stopped();
+    if (!this.paused) return;
+    const held = await new Promise<boolean>((release) => {
+      const timer = setTimeout(() => {
+        const i = this.waiting.indexOf(wake);
+        if (i >= 0) this.waiting.splice(i, 1);
+        release(false);
+      }, this.maxPauseWaitMs);
+      const wake = () => {
+        clearTimeout(timer);
+        release(true);
+      };
+      this.waiting.push(wake);
+    });
+    if (this.stops !== since) throw stopped();
+    if (!held) throw new MethodError(ErrorCodes.PausedByUser, PAUSED_MESSAGE);
+  }
+
   pause(): void {
     if (this.paused) return;
     this.paused = true;
@@ -137,6 +169,7 @@ export class AgentControl {
 
   async stop(): Promise<void> {
     this.stopUnreported = true;
+    this.stops++;
     this.paused = false;
     for (const entry of this.pending) {
       entry.settle(

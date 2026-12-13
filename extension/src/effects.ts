@@ -26,6 +26,8 @@ export const EFFECTS_METHODS = new Set<string>([
   Methods.Key,
   Methods.FormInput,
   Methods.Navigate,
+  // One report for the whole batch (its steps run with report "none").
+  Methods.Batch,
 ]);
 
 /** A probe or tab lookup slower than this is given up (the action still happened). */
