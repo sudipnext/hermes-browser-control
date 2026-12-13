@@ -80,6 +80,8 @@ export interface InputControllerOptions {
   captureAttempts?: number;
   /** How long the throwaway capture of a hidden tab runs before the real one starts (default 150 ms). */
   drawWaitMs?: number;
+  /** How often to repeat the throwaway capture while a hidden tab's real one is outstanding (default 250 ms; 0: never). */
+  drawKickMs?: number;
   /** How long reading the viewport may take (default 5 s). */
   measureTimeoutMs?: number;
   /**
@@ -126,6 +128,14 @@ const CAPTURE_RETRY_PAUSE_MS = 100;
  * they don't help, hence the short head start.
  */
 const DRAW_WAIT_MS = 150;
+/**
+ * A hidden tab draws one frame per capture request, and the real capture
+ * often misses it (the overlay being hidden for it is a DOM change that
+ * wants another frame). Asking again every so often gets it through: in
+ * Chrome 143 repeat captures of a background tab went from 0.2-2.1 s to
+ * 0.2-0.35 s with this (measured).
+ */
+const DRAW_KICK_MS = 250;
 const MEASURE_TIMEOUT_MS = 5_000;
 /** The throwaway capture that makes a hidden tab draw: smallest, fastest encoding. */
 const DRAW_PARAMS = { format: "jpeg", quality: 1, fromSurface: true, optimizeForSpeed: true };
@@ -301,7 +311,8 @@ export class InputController {
    *
    * Chrome answers a capture once the tab draws a frame. A hidden tab
    * (background tab, covered window) doesn't draw on its own, so: first a
-   * throwaway low-quality capture to wake it, then the real one; each
+   * throwaway low-quality capture to wake it, then the real one, with more
+   * throwaway captures every DRAW_KICK_MS while it is outstanding. Each
    * attempt gets a short timeout, and a retry, being a new capture request,
    * makes the tab draw again. Whichever outstanding real capture answers
    * first wins.
@@ -320,6 +331,24 @@ export class InputController {
     const attempts = this.options.captureAttempts ?? CAPTURE_ATTEMPTS;
     const started = Date.now();
     if (hidden) await firstResolved([send(DRAW_PARAMS)], this.options.drawWaitMs ?? DRAW_WAIT_MS).catch(() => {});
+    // While a hidden tab's real capture is outstanding, keep asking it to draw.
+    const kickMs = this.options.drawKickMs ?? DRAW_KICK_MS;
+    const kicker = hidden && kickMs > 0 ? setInterval(() => void send(DRAW_PARAMS), kickMs) : undefined;
+    try {
+      return await this.captureAttempts(tabId, send, params, timeoutMs, attempts, started);
+    } finally {
+      clearInterval(kicker);
+    }
+  }
+
+  private async captureAttempts(
+    tabId: number,
+    send: (params: object) => Promise<{ data: string }>,
+    params: object,
+    timeoutMs: number,
+    attempts: number,
+    started: number,
+  ): Promise<string> {
     const outstanding: Promise<{ data: string }>[] = [];
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -497,7 +526,8 @@ export class InputController {
     }
   }
 
-  private mouse(tabId: number, params: Record<string, unknown>): Promise<unknown> {
+  private async mouse(tabId: number, params: Record<string, unknown>): Promise<unknown> {
+    await this.sessions.emulateFocus(tabId);
     return this.sessions.send(tabId, "Input.dispatchMouseEvent", params);
   }
 
@@ -611,6 +641,7 @@ export class InputController {
       await this.press(tabId, at.x, at.y, "left", 1, 0);
     }
     await this.assertFocusNotSensitive(tabId);
+    await this.sessions.emulateFocus(tabId);
     await this.sessions.send(tabId, "Input.insertText", { text: p.text });
     return { tabId };
   }
@@ -643,6 +674,7 @@ export class InputController {
     if (events.some((list) => list.some((e) => e.text !== undefined && e.text !== "\r"))) {
       await this.assertFocusNotSensitive(tabId);
     }
+    await this.sessions.emulateFocus(tabId);
     for (const list of events) {
       for (const event of list) {
         await this.sessions.send(tabId, "Input.dispatchKeyEvent", event);

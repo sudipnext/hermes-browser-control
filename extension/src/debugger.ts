@@ -47,12 +47,6 @@ export interface DebuggerSessionsOptions {
   log?: (...args: unknown[]) => void;
   /** Send Page.enable after attaching, so dialog events arrive. */
   pageEvents?: boolean;
-  /**
-   * Turn on Emulation.setFocusEmulationEnabled after attaching, so a tab the
-   * user isn't looking at behaves as focused (focus events, :focus styles,
-   * no focus-related throttling). Chrome turns it off again on detach.
-   */
-  focusEmulation?: boolean;
   /** A dialog opened (info) or closed (null) in a tab. */
   onDialog?: (tabId: number, info: DialogInfo | null) => void;
   /** Whether the tab is loading (chrome.tabs status); ready() only stops a navigation when it is. */
@@ -118,6 +112,8 @@ export class DebuggerSessions {
   private readonly attachedAt = new Map<number, number>();
   /** Tabs whose attach brought up Chrome's debugging banner. */
   private readonly bannerShownBy = new Set<number>();
+  /** Sessions with focus emulation on. */
+  private readonly focusEmulated = new Set<number>();
   private readonly attaching = new Map<number, Promise<void>>();
   /** Tabs whose session the user canceled, not yet reported to the agent. */
   private readonly canceled = new Set<number>();
@@ -131,6 +127,7 @@ export class DebuggerSessions {
     if (tabId === undefined) return;
     const was = this.attached.delete(tabId);
     this.bannerShownBy.delete(tabId);
+    this.focusEmulated.delete(tabId);
     this.clearDialog(tabId);
     if (this.detaching.has(tabId)) return;
     if (was) this.options.onEnded?.(tabId);
@@ -255,27 +252,34 @@ export class DebuggerSessions {
     return attach;
   }
 
-  /** Per-session setup: page events (dialogs) and focus emulation, sent together. */
   private async prepareSession(tabId: number): Promise<void> {
-    const setup: Promise<unknown>[] = [];
-    if (this.options.pageEvents) {
-      setup.push(
-        this.api.sendCommand({ tabId }, "Page.enable").catch((err) => {
-          this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
-        }),
-      );
-    }
-    if (this.options.focusEmulation) {
-      setup.push(
-        this.api.sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch((err) => {
-          this.options.log?.("focus emulation failed", tabId, err);
-        }),
-      );
-    }
-    if (setup.length === 0) return;
-    // Both are renderer-side, so they wait for a pending navigation to
-    // commit; don't hold the attach for them (they take effect when it lands).
-    await settlesWithin(Promise.all(setup), PAGE_ENABLE_WAIT_MS);
+    if (!this.options.pageEvents) return;
+    const enable = this.api.sendCommand({ tabId }, "Page.enable").catch((err) => {
+      this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
+    });
+    // Page.enable is renderer-side, so it waits for a pending navigation to
+    // commit; don't hold the attach for it (it takes effect when it lands).
+    await settlesWithin(enable, PAGE_ENABLE_WAIT_MS);
+  }
+
+  /**
+   * Make the tab behave as focused for the rest of this session (focus
+   * events, :focus styles, document.hasFocus()), so input reaches a tab the
+   * user isn't looking at the way it would a focused one. Chrome turns it
+   * off on detach.
+   *
+   * Sent before the first input, not on attach: it also makes a background
+   * page report itself visible, and the first capture of a hidden tab with
+   * it on took ~2.4 s instead of ~0.7 s in Chrome 143 (measured).
+   */
+  async emulateFocus(tabId: number): Promise<void> {
+    if (this.focusEmulated.has(tabId)) return;
+    await this.send(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch((err: unknown) => {
+      if (err instanceof DialogInterrupt || (err instanceof MethodError && err.code !== ErrorCodes.Internal)) throw err;
+      this.options.log?.("focus emulation failed", tabId, err);
+    });
+    // Only once the session is up; a detach in between clears it again.
+    if (this.attached.has(tabId)) this.focusEmulated.add(tabId);
   }
 
   /**
@@ -355,6 +359,7 @@ export class DebuggerSessions {
     if (!this.attached.has(tabId)) return;
     this.attached.delete(tabId);
     this.bannerShownBy.delete(tabId);
+    this.focusEmulated.delete(tabId);
     this.clearDialog(tabId);
     this.detaching.add(tabId);
     try {
@@ -376,6 +381,7 @@ export class DebuggerSessions {
   forget(tabId: number): void {
     if (this.attached.delete(tabId)) this.options.onEnded?.(tabId);
     this.bannerShownBy.delete(tabId);
+    this.focusEmulated.delete(tabId);
     this.canceled.delete(tabId);
     this.clearDialog(tabId);
   }

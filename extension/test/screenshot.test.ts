@@ -42,6 +42,8 @@ interface Setup {
   windowState?: string;
   /** Whether the tab is its window's active tab (default true). */
   active?: boolean;
+  captureTimeoutMs?: number;
+  drawKickMs?: number;
   /** Whether attaching brought up the debugging banner, and how long ago (ms). */
   banner?: { shown: boolean; attachedFor: number };
 }
@@ -55,6 +57,9 @@ function setup(s: Setup = {}) {
   let captureCount = 0;
   const sessions = {
     ensureAttached: async () => {},
+    emulateFocus: async (tabId: number) => {
+      sent.push({ method: "Emulation.setFocusEmulationEnabled", params: { tabId, enabled: true } });
+    },
     attachedFor: () => s.banner?.attachedFor ?? 10_000,
     showedBanner: () => s.banner?.shown ?? false,
     send: async (_tabId: number, method: string, params?: Record<string, unknown>) => {
@@ -79,8 +84,9 @@ function setup(s: Setup = {}) {
     },
   } as unknown as DebuggerSessions;
   const input = new InputController({ resolveTab: async () => ({ id: 7 }) }, sessions, {
-    captureTimeoutMs: 40,
+    captureTimeoutMs: s.captureTimeoutMs ?? 40,
     drawWaitMs: 10,
+    drawKickMs: s.drawKickMs ?? 250,
     measureTimeoutMs: 50,
     tabView: async () => ({ active: s.active ?? true, windowState: s.windowState ?? "normal" }),
     processImage: async (job) => {
@@ -133,6 +139,7 @@ describe("InputController.screenshot", () => {
   it("keeps click coordinates in the screenshot's frame", async () => {
     const t = setup();
     await t.input.screenshot({});
+    expect(t.emulation()).toEqual([]);
     // The centre and the far corner of the image are the viewport's.
     const centre = await t.input.click({ x: FULL.width / 2, y: FULL.height / 2 });
     expect(centre.x).toBeCloseTo(500, 0);
@@ -140,6 +147,8 @@ describe("InputController.screenshot", () => {
     const corner = await t.input.click({ x: FULL.width, y: FULL.height });
     expect(corner.x).toBeCloseTo(1000, 0);
     expect(corner.y).toBeCloseTo(700, 0);
+    // Input turns on focus emulation, so the tab behaves as focused; screenshots don't.
+    expect(t.emulation().length).toBeGreaterThan(0);
   });
 
   it("crops a region from the device-pixel capture at the viewport origin, ignoring page scroll", async () => {
@@ -200,6 +209,36 @@ describe("InputController.screenshot", () => {
       await t.input.screenshot({});
       expect(t.captures().map((c) => c.params?.quality)).toEqual([1, 80]);
       expect(Date.now() - started).toBeLessThan(40);
+    });
+
+    it("keeps asking a hidden tab to draw while the real capture is outstanding", async () => {
+      // Like Chrome: a pending capture answers once a later capture request makes the tab draw.
+      const waiting: (() => void)[] = [];
+      const t = setup({
+        visibility: "hidden",
+        captureTimeoutMs: 1_000,
+        drawKickMs: 20,
+        capture: (p, n, image) => {
+          if (n <= 2) return new Promise((r) => waiting.push(() => r(image())));
+          for (const wake of waiting.splice(0)) wake();
+          return p.quality === 1 ? Promise.resolve(image()) : never();
+        },
+      });
+      const started = Date.now();
+      await expect(t.input.screenshot({})).resolves.toMatchObject(FULL);
+      // Answered by the first kick, long before the 1 s attempt timeout.
+      expect(Date.now() - started).toBeLessThan(500);
+      expect(t.draws().length).toBeGreaterThanOrEqual(2);
+      // And the kicks stop once it answered.
+      const after = t.captures().length;
+      await sleep(60);
+      expect(t.captures()).toHaveLength(after);
+    });
+
+    it("doesn't kick a visible tab", async () => {
+      const t = setup({ captureTimeoutMs: 1_000, drawKickMs: 5, capture: (_p, _n, image) => sleep(40).then(image) });
+      await t.input.screenshot({});
+      expect(t.draws()).toEqual([]);
     });
 
     it("doesn't wait on a throwaway capture that never answers", async () => {

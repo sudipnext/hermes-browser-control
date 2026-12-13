@@ -485,7 +485,8 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     "screenshot",
     {
       description:
-        "Screenshot the visible part of a Hermes tab. The long side is at most 1568 px. Returns the image plus its " +
+        "Screenshot the visible part of a Hermes tab; background tabs work too, without switching to them. The long " +
+        "side is at most 1568 px and the area at most 1.15 megapixels. Returns the image plus its " +
         "width, height, scale (image px per CSS px), CSS viewport size and devicePixelRatio. Use the image's pixel " +
         "coordinates for click, scroll, drag and mouse_move. Pass region (in those same coordinates) to get a " +
         "zoomed-in crop for reading detail; a region screenshot doesn't change the coordinates clicks use.",

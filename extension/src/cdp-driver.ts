@@ -30,7 +30,6 @@ export class CdpDriver implements Driver {
     this.sessions = new DebuggerSessions(api.debugger as DebuggerApi, {
       log,
       pageEvents: true,
-      focusEmulation: true,
       onDialog: (tabId, info) => {
         if (info) log(`dialog opened in tab ${tabId}: ${info.type}`);
         emit(info ? Events.DialogOpened : Events.DialogClosed, info ?? { tabId });

@@ -40,11 +40,17 @@ class FakeDebugger implements DebuggerApi {
 }
 
 describe("DebuggerSessions", () => {
-  it("turns on focus emulation and page events right after attaching", async () => {
+  it("turns on focus emulation once per session, when asked", async () => {
     const api = new FakeDebugger();
-    const sessions = new DebuggerSessions(api, { pageEvents: true, focusEmulation: true });
+    const sessions = new DebuggerSessions(api, { pageEvents: true });
     await sessions.send(1, "A");
-    expect(api.commands.map(([, m]) => m)).toEqual(["Page.enable", "Emulation.setFocusEmulationEnabled", "A"]);
+    await sessions.emulateFocus(1);
+    await sessions.emulateFocus(1);
+    expect(api.commands.map(([, m]) => m)).toEqual(["Page.enable", "A", "Emulation.setFocusEmulationEnabled"]);
+    // A new session needs it again.
+    api.external(1, "target_closed");
+    await sessions.emulateFocus(1);
+    expect(api.commands.filter(([, m]) => m === "Emulation.setFocusEmulationEnabled")).toHaveLength(2);
   });
 
   it("knows which attach brought up the debugging banner", async () => {
