@@ -307,6 +307,8 @@ covered (`[target_covered]` names the element on top). Results name what was act
 | `form_input` | `ref` or `target`, `value`, `tabId?` | Set a select, checkbox, radio, input, textarea or contenteditable editor, firing input/change events |
 | `js` | `code`, `timeoutMs?`, `max_chars?`, `tabId?` | Run JavaScript in the page (promises and top-level await); returns the value as JSON |
 | `dialog` | `action` (`accept` / `dismiss`), `text?`, `tabId?` | Answer the open `alert` / `confirm` / `prompt` |
+| `read_console` | `pattern?`, `level?`, `limit?`, `clear?`, `tabId?` | Console messages, uncaught exceptions and browser messages, with time, level and source (Chrome) |
+| `read_network` | `urlPattern?`, `method?`, `status?`, `resourceType?`, `limit?`, `clear?`, `bodyFor?`, `tabId?` | Requests with status, type, duration and size; `bodyFor` returns one request's headers and bodies (Chrome) |
 | `wait` | `ms` | Sleep up to 10 s |
 | `batch` | `steps` (up to 20 `{ tool, args }` of `click`, `type`, `key`, `mouse_move`, `scroll`, `form_input`, `navigate`, `wait_for`, `tab_select`), `tabId?`, `stopOnNavigation?` (default true), `report?` | Run known steps in one call. All are checked first (args, tabs, blocklist, site approval) and nothing runs if one fails. Stops at the first error, a JS dialog, or a URL change by a step other than `navigate`; returns one line per step and one effects report for the whole batch |
 
@@ -346,6 +348,18 @@ re-rendered the element, the ref is matched to its replacement by role, name,
 landmark, container text and position among identical twins; only a unique match
 is used, and the result's `reResolved` says so. Otherwise it fails with
 `stale_ref`.
+
+`read_console` and `read_network` read per-tab ring buffers (the last 1000 console
+messages, the last 500 requests) that the extension fills from CDP events (`Network`
+and `Log` from the moment the debugger attaches; `Runtime`, which pages can detect,
+from the first `read_console`, when Chrome replays what the page logged before).
+Requests made before the attach are missing; the first `read_network` result says so
+and suggests a reload. The buffers are cleared when the tab's top frame goes to
+another origin, and when the debugger detaches. `Authorization`, `Cookie`,
+`Set-Cookie` and similar headers, credentials in URLs, and token-like query, form and
+JSON fields (`token`, `password`, `api_key`, `signature`, ...) are replaced with
+`[redacted]`. Response bodies are fetched only for `bodyFor`
+(`Network.getResponseBody`), text cut at 20,000 characters, binary omitted.
 
 ## Development
 
@@ -465,7 +479,7 @@ never touch your real browser profile.
   request timeout would. The toolbar badge shows on / off / `||` / `all` (connected,
   disconnected, paused, connected with *Allow all sites*); the popup lists the Hermes tabs and has Stop all.
 - **Site approval.** Reading (`screenshot`, `read_page`, `find`, `get_text`,
-  `tabs_list`) needs none. The first action (`click`, `type`, `key`, `scroll`, `drag`,
+  `read_console`, `read_network`, `tabs_list`) needs none. The first action (`click`, `type`, `key`, `scroll`, `drag`,
   `mouse_move`, `form_input`, `js`) on a new origin shows a prompt in the tab's control
   bar and in the popup: *Allow once* (until Stop or the browser closes), *Always allow
   this site* (`chrome.storage.local`), or *Deny*. The call waits up to 60 s, then fails
@@ -521,7 +535,8 @@ The unsigned build (`extension-firefox/` in the install directory, or
 
 ### How Firefox differs
 
-- **What works:** every tool. Tabs in the "Hermes" group, `navigate`, `screenshot`, `get_text`,
+- **What works:** every tool except `read_console` and `read_network`, which fail with
+  `not_yet_supported_in_firefox` (capturing needs Chrome's DevTools protocol). Tabs in the "Hermes" group, `navigate`, `screenshot`, `get_text`,
   `js`, `read_page`/`find` with refs (same tree format as Chrome; same-origin frames
   expanded, cross-origin ones marked), and the whole safety layer: site approval, Allow
   all sites, the blocklist, the sensitive-field guard, Stop and Pause, the control bar.

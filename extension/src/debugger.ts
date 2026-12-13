@@ -59,6 +59,10 @@ export interface DebuggerSessionsOptions {
   onEvent?: (tabId: number, method: string, params: Record<string, unknown>) => void;
   /** The main frame of a tab, once known after attaching. */
   onMainFrame?: (tabId: number, frameId: string, loaderId?: string) => void;
+  /** Every CDP event from an attached tab (console and network capture). */
+  onCdpEvent?: (tabId: number, method: string, params: unknown) => void;
+  /** More commands to send after attaching, e.g. Network.enable; like Page.enable, not waited for long. */
+  enableCommands?: Array<{ method: string; params?: object }>;
   /** Whether the tab is loading (chrome.tabs status); ready() only stops a navigation when it is. */
   isLoading?: (tabId: number) => Promise<boolean>;
   /** How long ready() waits for the page before stopping a pending navigation. Default 8 s. */
@@ -165,6 +169,7 @@ export class DebuggerSessions {
     if (this.attached.has(tabId) || this.attaching.has(tabId)) {
       this.options.onEvent?.(tabId, method, (params ?? {}) as Record<string, unknown>);
     }
+    this.options.onCdpEvent?.(tabId, method, params);
   };
 
   constructor(
@@ -253,17 +258,32 @@ export class DebuggerSessions {
   }
 
   private async enablePageEvents(tabId: number): Promise<void> {
-    if (!this.options.pageEvents) return;
-    const enable = this.api.sendCommand({ tabId }, "Page.enable").catch((err) => {
-      this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
-    });
+    const extra = this.options.enableCommands ?? [];
+    if (!this.options.pageEvents && extra.length === 0) return;
+    const target = { tabId };
+    const pending: Promise<unknown>[] = [];
+    if (this.options.pageEvents) {
+      pending.push(
+        this.api.sendCommand(target, "Page.enable").catch((err) => {
+          this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
+        }),
+      );
+    }
+    for (const { method, params } of extra) {
+      pending.push(
+        this.api.sendCommand(target, method, params).catch((err) => {
+          this.options.log?.(`${method} failed; its events won't arrive`, tabId, err);
+        }),
+      );
+    }
     if (this.options.activityEvents) {
       // Same session, so these run after Page.enable; none holds the attach.
-      const target = { tabId };
       this.api.sendCommand(target, "Page.setLifecycleEventsEnabled", { enabled: true }).catch(() => {});
-      this.api.sendCommand(target, "Network.enable").catch((err) => {
-        this.options.log?.("Network.enable failed; settling won't see requests", tabId, err);
-      });
+      if (!extra.some((c) => c.method === "Network.enable")) {
+        this.api.sendCommand(target, "Network.enable").catch((err) => {
+          this.options.log?.("Network.enable failed; settling won't see requests", tabId, err);
+        });
+      }
       this.api
         .sendCommand(target, "Page.getFrameTree")
         .then((tree) => {
@@ -272,8 +292,10 @@ export class DebuggerSessions {
         })
         .catch(() => {});
     }
-    // Page.enable is renderer-side, so it waits for a pending navigation to
-    // commit; don't hold the attach for it (it takes effect when it lands).
+    const enable = Promise.all(pending);
+    // Page.enable and Network.enable are renderer-side, so they wait for a
+    // pending navigation to commit; don't hold the attach for them (they take
+    // effect when they land).
     await settlesWithin(enable, PAGE_ENABLE_WAIT_MS);
   }
 

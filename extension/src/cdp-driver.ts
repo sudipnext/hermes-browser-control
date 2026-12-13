@@ -1,8 +1,11 @@
 // Chrome: page work over the DevTools protocol (chrome.debugger). Trusted
-// input, the accessibility tree, Page.captureScreenshot, JavaScript dialogs.
+// input, the accessibility tree, Page.captureScreenshot, JavaScript dialogs,
+// console and network capture.
 import { ErrorCodes, Events, MethodError } from "@hermes-browser-control/shared";
 import { CdpActivity } from "./cdp-activity.js";
 import { DebuggerSessions, DialogInterrupt, type DebuggerApi } from "./debugger.js";
+import { DevtoolsCapture } from "./devtools-capture.js";
+import { DevtoolsReader } from "./devtools.js";
 import type { Driver, DriverContext, DriverEffects } from "./driver.js";
 import { InputController } from "./input.js";
 import { PageReader } from "./page-reader.js";
@@ -16,7 +19,7 @@ const AFTER_ACTION_PROBE_MS = 1_500;
 export interface CdpDriverApi {
   debugger: unknown;
   tabs: {
-    get(tabId: number): Promise<{ status?: string }>;
+    get(tabId: number): Promise<{ status?: string; url?: string }>;
     onUpdated?: { addListener(listener: (tabId: number, change: { status?: string }) => void): void };
   };
   /** For settling in tabs without a debugger session (after navigate or tab_create). */
@@ -36,9 +39,11 @@ export class CdpDriver implements Driver {
   readonly input: InputController;
   readonly reader: PageReader;
   readonly scripts: PageScripts;
+  readonly devtools: DevtoolsReader;
   private readonly sessions: DebuggerSessions;
   private readonly activity: CdpActivity;
   private readonly tabActivity: TabActivity | undefined;
+  private readonly capture = new DevtoolsCapture();
 
   constructor(api: CdpDriverApi, ctx: DriverContext) {
     const { tabs, overlay, emit, log } = ctx;
@@ -67,15 +72,28 @@ export class CdpDriver implements Driver {
       activityEvents: true,
       onEvent: (tabId, method, params) => this.activity.event(tabId, method, params),
       onMainFrame: (tabId, frameId, loaderId) => this.activity.setMainFrame(tabId, frameId, loaderId),
+      // Capture starts with the session. Runtime (console API calls) waits
+      // for the first read_console: pages can detect it.
+      enableCommands: [{ method: "Network.enable", params: { maxPostDataSize: 20_000 } }, { method: "Log.enable" }],
+      onCdpEvent: (tabId, method, params) => this.capture.onEvent(tabId, method, params),
       onDialog: (tabId, info) => {
         if (info) log(`dialog opened in tab ${tabId}: ${info.type}`);
         emit(info ? Events.DialogOpened : Events.DialogClosed, info ?? { tabId });
       },
-      onAttached: (tabId) => overlay.add(tabId),
+      onAttached: (tabId) => {
+        overlay.add(tabId);
+        this.capture.state(tabId);
+        void api.tabs.get(tabId).then(
+          (tab) => this.capture.setOrigin(tabId, tab.url),
+          () => {},
+        );
+      },
       isLoading: async (tabId) => (await api.tabs.get(tabId)).status === "loading",
       onEnded: (tabId) => {
         overlay.remove(tabId);
         this.activity.forget(tabId);
+        this.capture.forget(tabId);
+        this.devtools.forget(tabId);
       },
       onDetached: (tabId, reason) => {
         this.forgetState(tabId);
@@ -90,6 +108,7 @@ export class CdpDriver implements Driver {
       passOverlay: (tabId) => overlay.passthrough(tabId),
     });
     this.scripts = new PageScripts(tabs, this.sessions);
+    this.devtools = new DevtoolsReader(tabs, this.sessions, this.capture);
   }
 
   private forgetState(tabId: number): void {

@@ -233,6 +233,7 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
             }),
           }
         : {}),
+      ...(driver.devtools ? { devtools: driver.devtools } : {}),
     }),
     guard,
     tabs,

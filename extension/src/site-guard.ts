@@ -264,6 +264,8 @@ const GATES: Record<string, Gate> = {
   [Methods.Find]: "read",
   [Methods.GetText]: "read",
   [Methods.WaitFor]: "read",
+  [Methods.ReadConsole]: "read",
+  [Methods.ReadNetwork]: "read",
   [Methods.Click]: "act",
   [Methods.MouseMove]: "act",
   [Methods.Drag]: "act",

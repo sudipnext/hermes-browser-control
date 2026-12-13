@@ -25,7 +25,18 @@ const NOTHING_HAPPENED: Record<string, string> = {
 };
 
 /** Tools that only look: whatever went wrong, they changed nothing. */
-const READ_ONLY = new Set(["status", "tabs_list", "screenshot", "read_page", "find", "get_text", "wait", "wait_for"]);
+const READ_ONLY = new Set([
+  "status",
+  "tabs_list",
+  "screenshot",
+  "read_page",
+  "find",
+  "get_text",
+  "read_console",
+  "read_network",
+  "wait",
+  "wait_for",
+]);
 
 export interface ToolErrorParts {
   code: string;

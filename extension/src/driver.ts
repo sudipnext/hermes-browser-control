@@ -5,7 +5,7 @@
 //   DomDriver (Firefox): scripting.executeScript and tabs.captureVisibleTab.
 import type { BrowserName, InputMode, MethodError } from "@hermes-browser-control/shared";
 import type { EffectsEnv } from "./effects.js";
-import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
+import type { DevtoolsHandlers, InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import type { OverlayManager } from "./overlay-manager.js";
 import type { SettleWatch } from "./settle.js";
 import type { PageWaitOutcome, PageWaitSpec } from "./wait-for.js";
@@ -38,6 +38,8 @@ export interface Driver {
   readonly input: InputHandlers;
   readonly reader: ReaderHandlers;
   readonly scripts: ScriptHandlers;
+  /** Console and network capture; without it read_console and read_network belong in `unsupported`. */
+  readonly devtools?: DevtoolsHandlers;
   /**
    * Methods this driver can't do yet. They answer at once with an error
    * naming the browser, before any approval prompt.
