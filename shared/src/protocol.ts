@@ -149,6 +149,8 @@ export const ErrorCodes = {
   PageUnresponsive: "page_unresponsive",
   /** A screenshot of a tab that isn't showing (background tab, minimized or covered window). */
   TabHidden: "tab_hidden",
+  /** A screenshot of a tab whose window is minimized: Chrome draws nothing there. */
+  WindowMinimized: "window_minimized",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
   /** The tool exists, but the Firefox extension can't do it yet. */
@@ -242,7 +244,11 @@ export const ERROR_GUIDE: Record<ErrorCode, { next: string; effect: ErrorEffect 
     effect: "unknown",
   },
   tab_hidden: {
-    next: "Use read_page or get_text, which work on background tabs, or call tab_select and retry; if the window is minimized or covered, ask the user to show it.",
+    next: "Try the screenshot once more; if it fails again, ask the user to bring the window to the front. read_page and get_text work without it.",
+    effect: "none",
+  },
+  window_minimized: {
+    next: "Ask the user to restore the window (Hermes won't raise it by itself), or use read_page or get_text, which work while minimized.",
     effect: "none",
   },
   timeout: {

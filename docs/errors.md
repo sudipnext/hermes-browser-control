@@ -79,7 +79,8 @@ code instead.
 | `site_blocked`, `site_denied`, `approval_timeout` | The site is on the blocklist, was denied, or wasn't approved in time |
 | `sensitive_field` | A password, card or one-time-code field |
 | `dialog_open` | An alert/confirm/prompt blocks the page |
-| `tab_hidden` | Chrome can't screenshot a tab that isn't visible |
+| `tab_hidden` | Chrome drew no frame of the tab during a screenshot (covered window, stalled page) |
+| `window_minimized` | A screenshot of a tab in a minimized window, where Chrome draws nothing |
 | `page_unresponsive`, `timeout` | No answer in time; the call may have run |
 | `script_error` | The `js` code threw or never finished |
 | `stopped_by_user`, `paused_by_user` | The user pressed Stop or Pause |

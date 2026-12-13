@@ -1,11 +1,12 @@
 // Crops and scales a screenshot in the service worker. Chrome captures the
 // viewport at device pixels with no clip (a CDP clip resizes the page's view
 // while it captures); the downscale and region crop happen here instead.
+// Firefox's captureVisibleTab scales and crops by itself and doesn't use this.
 import type { ImageFormat } from "@hermes-browser-control/shared";
 
 export interface ImageJob {
-  /** Base64 PNG as Chrome captured it. */
-  png: string;
+  /** Base64 PNG or JPEG as Chrome captured it. */
+  image: string;
   /** Source rectangle, in pixels of the captured image. */
   crop: { x: number; y: number; width: number; height: number };
   /** Output size in pixels. */
@@ -20,7 +21,7 @@ export interface ImageJob {
 export type ImageProcessor = (job: ImageJob) => Promise<string>;
 
 export const processImage: ImageProcessor = async (job) => {
-  const bitmap = await createImageBitmap(new Blob([base64ToBytes(job.png)], { type: "image/png" }));
+  const bitmap = await createImageBitmap(new Blob([base64ToBytes(job.image)], { type: imageMimeType(job.image) }));
   try {
     const canvas = new OffscreenCanvas(job.width, job.height);
     const ctx = canvas.getContext("2d");
@@ -35,6 +36,11 @@ export const processImage: ImageProcessor = async (job) => {
     bitmap.close();
   }
 };
+
+/** MIME type of a base64 PNG or JPEG, from its first bytes. */
+export function imageMimeType(base64: string): string {
+  return base64.startsWith("/9j/") ? "image/jpeg" : "image/png";
+}
 
 export function base64ToBytes(data: string): Uint8Array<ArrayBuffer> {
   const binary = atob(data);

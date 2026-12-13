@@ -2,12 +2,27 @@
 //
 // A full screenshot covers the CSS viewport. Chrome renders it at
 // devicePixelRatio device pixels per CSS pixel, and we downscale that so the
-// long side is at most MAX_SCREENSHOT_SIDE. So one CSS pixel is
+// long side is at most MAX_SCREENSHOT_SIDE and the area at most
+// MAX_SCREENSHOT_PIXELS (the model's image token budget). So one CSS pixel is
 // devicePixelRatio * downscale image pixels, and the agent's coordinates
 // (image pixels) map back by dividing by that.
 
 /** Long-side limit for screenshots sent to the model. */
 export const MAX_SCREENSHOT_SIDE = 1568;
+/** Area limit for screenshots sent to the model (~1.15 megapixels). */
+export const MAX_SCREENSHOT_PIXELS = 1_150_000;
+
+/**
+ * The factor (<= 1) that fits a width x height image into both limits, after
+ * rounding each side to whole pixels.
+ */
+export function fitScale(width: number, height: number, maxSide: number, maxPixels: number): number {
+  if (!(width > 0) || !(height > 0)) return 1;
+  let s = Math.min(1, maxSide / Math.max(width, height), Math.sqrt(maxPixels / (width * height)));
+  // Rounding a side up can push the area just over the limit.
+  while (s > 0 && Math.round(width * s) * Math.round(height * s) > maxPixels) s *= 0.999;
+  return s;
+}
 
 export interface ScreenGeometry {
   /** CSS viewport size the screenshot covers. */
@@ -24,10 +39,10 @@ export function planScreenshot(
   cssHeight: number,
   devicePixelRatio: number,
   maxSide: number = MAX_SCREENSHOT_SIDE,
+  maxPixels: number = MAX_SCREENSHOT_PIXELS,
 ): ScreenGeometry & { width: number; height: number } {
   const dpr = devicePixelRatio > 0 && Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1;
-  const deviceLong = Math.max(cssWidth, cssHeight) * dpr;
-  const downscale = deviceLong > maxSide ? maxSide / deviceLong : 1;
+  const downscale = fitScale(cssWidth * dpr, cssHeight * dpr, maxSide, maxPixels);
   const geometry = { cssWidth, cssHeight, devicePixelRatio: dpr, downscale };
   const { width, height } = imageSize(geometry);
   return { ...geometry, width, height };
@@ -78,17 +93,17 @@ export function screenshotRectToCss(
 
 /**
  * Scale for rendering a CSS-pixel region: up to the device resolution, but
- * with the long side at most maxSide. Returned as image pixels per CSS pixel.
+ * within the side and area limits. Returned as image pixels per CSS pixel.
  */
 export function regionScale(
   cssWidth: number,
   cssHeight: number,
   devicePixelRatio: number,
   maxSide: number = MAX_SCREENSHOT_SIDE,
+  maxPixels: number = MAX_SCREENSHOT_PIXELS,
 ): number {
-  const long = Math.max(cssWidth, cssHeight);
-  if (long <= 0) return devicePixelRatio;
-  return Math.min(devicePixelRatio, maxSide / long);
+  if (Math.max(cssWidth, cssHeight) <= 0) return devicePixelRatio;
+  return devicePixelRatio * fitScale(cssWidth * devicePixelRatio, cssHeight * devicePixelRatio, maxSide, maxPixels);
 }
 
 function clamp(v: number, lo: number, hi: number): number {

@@ -552,12 +552,12 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     "screenshot",
     {
       description:
-        "Screenshot the visible part of a Hermes tab (long side at most 1568 px). Returns the image plus width, " +
-        "height, scale (image px per CSS px), viewport and devicePixelRatio. Use it for visual questions (layout, " +
-        "images, canvas) or when refs can't reach an element; to check text or state, get_text, find or read_page " +
-        "are cheaper. click, scroll, drag and mouse_move x/y are pixels of the latest full screenshot; take a new " +
-        "one after the page changes. region (same coordinates) returns a zoomed crop for detail and doesn't change " +
-        "the coordinate frame. In Chrome the tab must be visible (tab_select brings it to the front).",
+        "Screenshot the visible part of a Hermes tab; background tabs work too, without switching to them (long " +
+        "side at most 1568 px, area at most 1.15 megapixels). Returns the image plus width, height, scale (image " +
+        "px per CSS px), viewport and devicePixelRatio. Use it for visual questions (layout, images, canvas) or " +
+        "when refs can't reach an element; to check text or state, get_text, find or read_page are cheaper. click, " +
+        "scroll, drag and mouse_move x/y are pixels of the latest full screenshot; take a new one after the page " +
+        "changes. region (same coordinates) returns a zoomed crop for detail and doesn't change the coordinate frame.",
       inputSchema: {
         tabId: inputTabId,
         format: z.enum(["jpeg", "png"]).optional().describe("Image format (default jpeg)"),

@@ -12,7 +12,8 @@ const AFTER_ACTION_PROBE_MS = 1_500;
 
 export interface CdpDriverApi {
   debugger: unknown;
-  tabs: { get(tabId: number): Promise<{ status?: string }> };
+  tabs: { get(tabId: number): Promise<{ status?: string; active?: boolean; windowId?: number }> };
+  windows?: { get(windowId: number): Promise<{ state?: string }> };
 }
 
 export class CdpDriver implements Driver {
@@ -47,6 +48,11 @@ export class CdpDriver implements Driver {
       notifyPointer: (tabId, message) => overlay.pointer(tabId, message),
       hideOverlay: (tabId) => overlay.hide(tabId),
       passOverlay: (tabId) => overlay.passthrough(tabId),
+      tabView: async (tabId) => {
+        const { active, windowId } = await api.tabs.get(tabId);
+        const window = windowId === undefined ? undefined : await api.windows?.get(windowId).catch(() => undefined);
+        return { active, windowState: window?.state };
+      },
     });
     this.scripts = new PageScripts(tabs, this.sessions);
   }
