@@ -25,6 +25,12 @@ export interface OverlayState {
   paused: boolean;
   approval: ApprovalRequest | null;
   allowAllSites: boolean;
+  /** The task label, "" for none. */
+  task?: string;
+  /** The user took this tab over. */
+  takenOver?: boolean;
+  /** A request_user prompt up in this tab. */
+  userRequest?: { id: string; reason: string } | null;
 }
 
 /** How long to wait for the overlay to confirm it is hidden before capturing anyway. */

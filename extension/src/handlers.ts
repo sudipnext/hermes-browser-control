@@ -62,6 +62,7 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
     handlers.set(Methods.TabClose, (p) => tabs.close(p));
     handlers.set(Methods.TabSelect, (p) => tabs.select(p));
     handlers.set(Methods.Navigate, (p) => tabs.navigate(p));
+    handlers.set(Methods.TabsFinish, (p) => tabs.finish(p));
   }
   const input = context.input;
   if (input) {

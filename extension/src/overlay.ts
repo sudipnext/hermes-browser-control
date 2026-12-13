@@ -8,8 +8,13 @@
 // control inside has focus).
 //
 //   - agent pointer: animates to each pointer event (move, click ripple, drag trail)
-//   - control bar: "Hermes is controlling this tab" (and "· All sites
-//     allowed" while that setting is on), Pause/Resume, Stop
+//   - control bar: "Hermes is controlling this tab" (then the task label,
+//     and "· All sites allowed" while that setting is on), Take over,
+//     Pause/Resume, Stop. Taken over: "You have control" and Resume.
+//   - request_user: the bar shows the agent's request with Done and Cancel.
+//   - user input: the user's own (trusted) clicks and key presses in the page
+//     are reported, so the background can tell a takeover; only events
+//     outside the bar.
 //   - glow: a soft border around the viewport while a request is running
 //   - site approval prompt: the bar asks to allow the agent on this origin
 //     (Allow once / Always allow / Deny); only real user clicks count.
@@ -17,6 +22,8 @@ import {
   APPROVAL_DECISION_MESSAGE_TYPE,
   CONTROL_MESSAGE_TYPE,
   OVERLAY_HOST_ATTRIBUTE,
+  USER_INPUT_MESSAGE_TYPE,
+  USER_REQUEST_ANSWER_MESSAGE_TYPE,
   OVERLAY_PASSTHROUGH_MESSAGE_TYPE,
   OVERLAY_STATE_MESSAGE_TYPE,
   OVERLAY_VISIBILITY_MESSAGE_TYPE,
@@ -30,6 +37,8 @@ import {
   type OverlayStateMessage,
   type OverlayVisibilityMessage,
   type PointerMessage,
+  type UserInputMessage,
+  type UserRequestAnswerMessage,
 } from "@hermes-browser-control/shared";
 // Inlined as markup by the build (see build.mjs).
 import ICON from "../icons/icon-16.svg";
@@ -93,7 +102,17 @@ button.stop:hover { background: #ea4335; }
 .bar.asking .dot { background: #8ab4f8; }
 .ask { display: none; gap: 6px; }
 .bar.asking .ask { display: flex; }
-.bar.asking .pause { display: none; }
+.bar.asking .pause, .bar.asking .takeover, .bar.asking .req { display: none; }
+.label { overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
+.task { opacity: 0.75; }
+.req { display: none; gap: 6px; }
+.bar.requesting { white-space: normal; max-width: min(92vw, 640px); flex-wrap: wrap; justify-content: center; border-radius: 18px; padding: 10px 12px 10px 16px; }
+.bar.requesting .label { font-weight: 600; max-width: none; }
+.bar.requesting .dot { background: #8ab4f8; }
+.bar.requesting .req { display: flex; }
+.bar.requesting .pause, .bar.requesting .takeover { display: none; }
+.bar.taken .dot { background: #81c995; }
+.bar.taken .pause { display: none; }
 button.allow { background: #1a73e8; }
 button.allow:hover { background: #4285f4; }
 `;
@@ -131,6 +150,11 @@ function mount(): void {
     <button class="allow-always" type="button">Always allow this site</button>
     <button class="deny" type="button">Deny</button>
   </span>
+  <span class="req">
+    <button class="done allow" type="button">Done</button>
+    <button class="cancel" type="button">Cancel</button>
+  </span>
+  <button class="takeover" type="button">Take over</button>
   <button class="pause" type="button">Pause</button>
   <button class="stop" type="button">Stop</button>
 </div>`;
@@ -141,9 +165,12 @@ function mount(): void {
   const label = $<HTMLElement>(".label");
   const pause = $<HTMLButtonElement>(".pause");
   const stop = $<HTMLButtonElement>(".stop");
+  const takeover = $<HTMLButtonElement>(".takeover");
 
   let paused = false;
+  let takenOver = false;
   let approval: ApprovalRequest | null = null;
+  let userRequest: { id: string; reason: string } | null = null;
   let last: { x: number; y: number } | null = null;
   /** Agent mouse events under way: the bar lets them through to the page. */
   let passthrough = 0;
@@ -158,6 +185,32 @@ function mount(): void {
   };
   pause.addEventListener("click", () => control(paused ? "resume" : "pause"));
   stop.addEventListener("click", () => control("stop"));
+  // Only the user's own clicks hand control over or back.
+  takeover.addEventListener("click", (event) => event.isTrusted && control(takenOver ? "handback" : "takeover"));
+  const answer = (value: "done" | "cancelled") => (event: Event) => {
+    if (!event.isTrusted || !userRequest) return;
+    const message: UserRequestAnswerMessage = { type: USER_REQUEST_ANSWER_MESSAGE_TYPE, id: userRequest.id, answer: value };
+    chrome.runtime.sendMessage(message).catch(() => {});
+  };
+  $<HTMLButtonElement>(".done").addEventListener("click", answer("done"));
+  $<HTMLButtonElement>(".cancel").addEventListener("click", answer("cancelled"));
+
+  // The user's own clicks and key presses in the page (not on the bar). The
+  // agent's input is trusted too in Chrome; the background tells them apart
+  // by timing.
+  let lastReport = 0;
+  const reportInput = (kind: UserInputMessage["kind"]) => (event: Event) => {
+    if (!event.isTrusted || event.composedPath().includes(host)) return;
+    const at = Date.now();
+    if (at - lastReport < 250) return;
+    lastReport = at;
+    const message: UserInputMessage = { type: USER_INPUT_MESSAGE_TYPE, kind, at };
+    chrome.runtime.sendMessage(message).catch(() => {});
+  };
+  const onPointer = reportInput("pointer");
+  const onKey = reportInput("key");
+  window.addEventListener("pointerdown", onPointer, true);
+  window.addEventListener("keydown", onKey, true);
   const decide = (decision: ApprovalDecision) => (event: Event) => {
     // Only a real click from the user: not one the page synthesised.
     if (!event.isTrusted || !approval) return;
@@ -178,6 +231,8 @@ function mount(): void {
 
   const remove = () => {
     observer.disconnect();
+    window.removeEventListener("pointerdown", onPointer, true);
+    window.removeEventListener("keydown", onKey, true);
     host.remove();
     chrome.runtime.onMessage.removeListener(onMessage);
     g.__hermesOverlay = false;
@@ -219,18 +274,27 @@ function mount(): void {
   const applyState = (state: OverlayStateMessage) => {
     if (!state.controlled) return remove();
     paused = state.paused;
+    takenOver = state.takenOver === true;
     approval = state.approval ?? null;
-    glow.classList.toggle("on", state.active && !state.paused);
+    userRequest = approval ? null : (state.userRequest ?? null);
+    glow.classList.toggle("on", state.active && !state.paused && !takenOver && !userRequest);
     bar.classList.toggle("paused", state.paused);
     bar.classList.toggle("asking", approval !== null);
+    bar.classList.toggle("requesting", userRequest !== null);
+    bar.classList.toggle("taken", takenOver && !approval && !userRequest);
+    const task = state.task ? ` · ${state.task}` : "";
     label.textContent = approval
       ? `Allow Hermes to ${approval.action} on ${approval.origin}?`
-      : state.paused
-        ? "Hermes is paused"
-        : state.allowAllSites
-          ? "Hermes is controlling this tab · All sites allowed"
-          : "Hermes is controlling this tab";
+      : userRequest
+        ? `Hermes asks: ${userRequest.reason}`
+        : takenOver
+          ? "You have control of this tab · Hermes is waiting"
+          : state.paused
+            ? `Hermes is paused${task}`
+            : `Hermes is controlling this tab${task}${state.allowAllSites ? " · All sites allowed" : ""}`;
     pause.textContent = state.paused ? "Resume" : "Pause";
+    takeover.textContent = takenOver ? "Resume" : "Take over";
+    takeover.title = takenOver ? "Hand this tab back to Hermes" : "Take this tab over: Hermes stops acting in it until you press Resume";
   };
 
   function onMessage(message: unknown, _sender: unknown, sendResponse: (r?: unknown) => void): undefined {

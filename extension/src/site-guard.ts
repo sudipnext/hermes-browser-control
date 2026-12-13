@@ -298,6 +298,14 @@ export interface GateOptions {
    * an approved action: makes sure the page can answer.
    */
   beforePageWork?: (tabId: number) => Promise<unknown>;
+  /**
+   * Runs first for every gated method that targets an existing tab (all but
+   * tab_create): throws to refuse it (the user took the tab over).
+   */
+  checkTab?: (tabId: number) => void;
+  /** An approved action starts or ends on the tab (the page sees its input in between). */
+  actionStarted?: (tabId: number) => void;
+  actionEnded?: (tabId: number) => void;
 }
 
 function interruptedResult(err: DialogInterrupt, done?: unknown): InterruptedByDialogResult {
@@ -336,6 +344,7 @@ export function gateHandlers(
     gated.set(method, async (params) => {
       const p = (params ?? {}) as { tabId?: unknown; url?: unknown; action?: unknown };
       if (gate === "open") {
+        if (method === Methods.Navigate) options.checkTab?.((await tabs.resolveTab(p.tabId)).id!);
         if (typeof p.url === "string") await guard.assertAllowed(p.url, "opening");
         const result = (await handler(params)) as { tab?: { url?: string } };
         // A redirect, or back/forward, can still land on a blocked page.
@@ -343,6 +352,7 @@ export function gateHandlers(
         return result;
       }
       const tab = await tabs.resolveTab(p.tabId);
+      options.checkTab?.(tab.id!);
       await guard.assertAllowed(tabUrl(tab));
       if (gate === "dialog") {
         if (p.action === "accept" && !(await guard.isApproved(tabUrl(tab)))) {
@@ -365,22 +375,29 @@ export function gateHandlers(
           await guard.assertAllowed(now);
           url = now;
         }
+        // The user may have taken over while the approval prompt was up.
+        options.checkTab?.(tab.id!);
         let result: unknown;
-        await options.beforePageWork?.(tab.id!);
+        options.actionStarted?.(tab.id!);
         try {
-          result = await handler(params);
-        } catch (err) {
-          // The action opened a dialog: it happened, and the page now waits on the dialog.
-          if (err instanceof DialogInterrupt) return interruptedResult(err);
-          throw err;
+          await options.beforePageWork?.(tab.id!);
+          try {
+            result = await handler(params);
+          } catch (err) {
+            // The action opened a dialog: it happened, and the page now waits on the dialog.
+            if (err instanceof DialogInterrupt) return interruptedResult(err);
+            throw err;
+          }
+          try {
+            await options.afterAction?.(tab.id!);
+          } catch (err) {
+            if (err instanceof DialogInterrupt) return interruptedResult(err, result);
+            // The action itself succeeded; a failed probe doesn't change that.
+          }
+          return result;
+        } finally {
+          options.actionEnded?.(tab.id!);
         }
-        try {
-          await options.afterAction?.(tab.id!);
-        } catch (err) {
-          if (err instanceof DialogInterrupt) return interruptedResult(err, result);
-          // The action itself succeeded; a failed probe doesn't change that.
-        }
-        return result;
       }
       if (method !== Methods.Find) await options.beforePageWork?.(tab.id!);
       return handler(params);

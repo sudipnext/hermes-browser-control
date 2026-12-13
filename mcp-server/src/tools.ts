@@ -18,8 +18,11 @@ import {
   HERMES_GROUP_TITLE,
   MAX_NAVIGATION_TIMEOUT_MS,
   MAX_READ_MAX_CHARS,
+  MAX_TASK_LABEL_CHARS,
+  MAX_USER_REQUEST_TIMEOUT_SEC,
   MAX_WAIT_MS,
   Methods,
+  USER_WAIT_SLICE_MS,
   type DialogInfo,
   type GetTextResult,
   type PingResult,
@@ -41,6 +44,8 @@ const REPLY_MARGIN_MS = 5_000;
 const STATUS_TIMEOUT_MS = 5_000;
 /** Actions may wait for the user to answer the site approval prompt first. */
 const ACT_OPTIONS = { timeoutMs: APPROVAL_TIMEOUT_MS + 30_000 };
+/** request_user and wait_user answer within one wait slice. */
+const USER_WAIT_OPTIONS = { timeoutMs: USER_WAIT_SLICE_MS + 15_000 };
 
 function ok(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
@@ -269,13 +274,38 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
         `Open a new tab in the ${group} tab group (the group is created if missing), optionally at a URL, and wait ` +
         "for it to load. Returns the tab (use its id as tabId) and loaded=false if it was still loading at timeoutMs; " +
         "read the page to check rather than waiting. This is how browser work starts. Tabs you open are yours: " +
-        "close them with tab_close when the task is done, unless the user wants them kept.",
+        "tabs_finish closes them when the task is done, except those opened with keep. task labels the work in " +
+        "the tab group title and the control bar so the user sees what you are doing.",
       inputSchema: {
         url: z.string().optional().describe("URL to open (http, https, file or data; a bare host gets https://). Omit for a blank tab."),
         timeoutMs,
+        keep: z
+          .boolean()
+          .optional()
+          .describe("Leave this tab open at tabs_finish: a result the user should see (default false)"),
+        task: z
+          .string()
+          .max(200)
+          .optional()
+          .describe(`A few words on the task, e.g. "Filing expense report" (shown cut to ${MAX_TASK_LABEL_CHARS} chars; "" clears it)`),
       },
     },
     (args) => call(() => bridge.request(Methods.TabCreate, args, { timeoutMs: replyTimeout(args.timeoutMs) })),
+  );
+
+  server.registerTool(
+    "tabs_finish",
+    {
+      description:
+        "Call once when the task is done: closes every tab you opened with tab_create, except those opened with " +
+        "keep or listed in keep, and clears the task label. Tabs the user moved into the group are never closed. " +
+        "Returns the closed ids, the kept tabs and the tabs that weren't yours. Keep tabs the user should see " +
+        "(a filled form awaiting their submit, a report); use tab_close for one tab mid-task.",
+      inputSchema: {
+        keep: z.array(tabId).optional().describe("More of your tabs to leave open, besides those opened with keep"),
+      },
+    },
+    (args) => call(() => bridge.request(Methods.TabsFinish, args)),
   );
 
   server.registerTool(
@@ -680,5 +710,43 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
       await new Promise((r) => setTimeout(r, ms));
       return ok({ waited: ms });
     },
+  );
+
+  const userWaitNote =
+    `Each call waits up to ${USER_WAIT_SLICE_MS / 1000} s; status "waiting" means the request is still up: call ` +
+    "wait_user to keep waiting.";
+
+  server.registerTool(
+    "request_user",
+    {
+      description:
+        "Ask the user to do something only they should do in a Hermes tab (log in, solve a captcha, enter a 2FA " +
+        "code, confirm a payment): shows reason in the tab's control bar with Done and Cancel, brings the tab to " +
+        'the front and waits. Returns status done, cancelled, timeout, or waiting. Write reason as an instruction, ' +
+        `e.g. "Please log in, then press Done". ${userWaitNote} After done, re-read the page: it changed.`,
+      inputSchema: {
+        reason: z.string().min(1).max(300).describe("What the user should do, shown in the control bar"),
+        timeoutSec: z
+          .number()
+          .int()
+          .positive()
+          .max(MAX_USER_REQUEST_TIMEOUT_SEC)
+          .optional()
+          .describe(`How long the request stays up, in seconds (default 300, at most ${MAX_USER_REQUEST_TIMEOUT_SEC})`),
+        tabId: tabId.optional(),
+      },
+    },
+    (args) => call(() => bridge.request(Methods.UserRequest, args, USER_WAIT_OPTIONS)),
+  );
+
+  server.registerTool(
+    "wait_user",
+    {
+      description:
+        "Keep waiting for the user to answer the request_user prompt in a tab, after request_user returned " +
+        `status "waiting". ${userWaitNote} Don't act in the tab meanwhile; the user is using it.`,
+      inputSchema: { tabId: tabId.optional() },
+    },
+    (args) => call(() => bridge.request(Methods.UserWait, args, USER_WAIT_OPTIONS)),
   );
 }
