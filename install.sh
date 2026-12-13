@@ -316,19 +316,27 @@ legacy_hermes_note() {
   say "it is the same server under its name from before the rename."
 }
 
-# After the new install is in place, removes what an install from before the
-# rename set up: its host manifests (and the launchers scripts/install.sh put
-# next to them), its log directory and its install directory. The directory
-# becomes a link to the new one: Chrome remembers the folder an unpacked
-# extension was loaded from, so <old dir>/extension keeps loading.
+# After the new install is in place, takes over what an install from before
+# the rename set up. Its host manifests stay registered under the old host
+# name, but now start the new launcher: an add-on still on 0.2.x only knows
+# the old name, and Firefox add-on updates (and reloading an unpacked Chrome
+# extension) come later. The launchers scripts/install.sh put next to them, its
+# log directory and its install directory go. The directory becomes a link to
+# the new one: Chrome remembers the folder an unpacked extension was loaded
+# from, so <old dir>/extension keeps loading.
 migrate_legacy() {
-  local legacy_root="$1" state_dir manifest dir
+  local legacy_root="$1" state_dir manifest dir launcher
+  launcher="$root/bin/hermes-browser-control-host"
   while IFS= read -r manifest; do
     [[ -n "$manifest" && -f "$manifest" ]] || continue
-    rm -f "$manifest"
-    say "Removed the old host manifest $manifest"
+    if keep_legacy_manifest "$manifest" "$launcher"; then
+      printf '%s\n' "$manifest" >>"$root/manifests.txt"
+      say "Kept the old host name working for 0.2.x add-ons: $manifest"
+    fi
     dir="$(dirname "$manifest")"
-    if [[ -f "$dir/$LEGACY_NAME-host" ]] && grep -q "$LEGACY_NAME" "$dir/$LEGACY_NAME-host"; then
+    # The launcher a development install wrote next to it, once no manifest uses it.
+    if [[ -f "$dir/$LEGACY_NAME-host" ]] && grep -q "$LEGACY_NAME" "$dir/$LEGACY_NAME-host" &&
+      ! grep -qF "$dir/$LEGACY_NAME-host" "$dir"/*.json 2>/dev/null; then
       rm -f "$dir/$LEGACY_NAME-host"
     fi
   done < <(legacy_manifests "$legacy_root")
@@ -341,6 +349,29 @@ migrate_legacy() {
   if [[ -d "$state_dir" && ! -L "$state_dir" ]]; then
     rm -rf "$state_dir"
   fi
+}
+
+# Points a host manifest from before the rename at the new launcher. Its
+# name and its allowed_origins (Chrome) or allowed_extensions (Firefox) stay,
+# so the 0.2.x extension still finds a host. Fails, leaving the file alone,
+# when it isn't a manifest for the old host name.
+keep_legacy_manifest() {
+  "$node_bin" -e '
+    const fs = require("fs");
+    const [file, name, path] = process.argv.slice(1);
+    let m;
+    try {
+      m = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (err) {
+      process.stderr.write(`warning: ${file} is not valid JSON; leaving it alone\n`);
+      process.exit(1);
+    }
+    if (!m || m.name !== name) process.exit(1);
+    m.path = path;
+    m.type = "stdio";
+    fs.writeFileSync(`${file}.new`, `${JSON.stringify(m, null, 2)}\n`);
+    fs.renameSync(`${file}.new`, file);
+  ' "$1" "$LEGACY_HOST_NAME" "$2"
 }
 
 # Host manifests under the old host name: every default location plus the
@@ -579,7 +610,12 @@ EOF
     # sed, not head (see above): browser_list writes one line per write(2).
     browsers="$(browser_list | sed -n 1p | cut -f1,2)"
   fi
-  local name dir bin first_bin="" manifest
+  local name dir bin first_bin="" manifest kept_legacy=""
+  # Manifests under the old host name an earlier run kept (see migrate_legacy):
+  # still recorded, so uninstall.sh finds them.
+  if [[ -f "$root/manifests.txt" ]]; then
+    kept_legacy="$(grep -F "/$LEGACY_HOST_NAME.json" "$root/manifests.txt" || true)"
+  fi
   : >"$root/manifests.txt"
   while IFS=$'\t' read -r name dir bin; do
     mkdir -p "$dir/NativeMessagingHosts"
@@ -619,8 +655,11 @@ EOF
     printf '%s\n' "$manifest" >>"$root/manifests.txt"
     say "Registered the native host for Firefox: $manifest"
   fi
+  while IFS= read -r manifest; do
+    if [[ -n "$manifest" && -f "$manifest" ]]; then printf '%s\n' "$manifest" >>"$root/manifests.txt"; fi
+  done <<<"$kept_legacy"
 
-  # 5. Remove the install from before the rename, now that this one is in place.
+  # 5. Take over the install from before the rename, now that this one is in place.
   if [[ $legacy_found -eq 1 ]]; then
     migrate_legacy "$legacy_root"
   fi
@@ -690,9 +729,9 @@ EOF
   if [[ $ff_found -eq 1 && $legacy_found -eq 1 ]]; then
     cat <<EOF
 
-The Firefox add-on from before the rename looks for the native host under its
-old name and stays disconnected until it updates: about:addons -> gear menu ->
-Check for Updates.
+The Firefox add-on from before the rename keeps connecting through the host's
+old name until it updates to this release by itself (about:addons -> gear
+menu -> Check for Updates does it now).
 EOF
   fi
   say ""

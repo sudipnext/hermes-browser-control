@@ -235,6 +235,8 @@ describe("install.sh from a local tarball", () => {
       join(box.home, ".config/google-chrome/NativeMessagingHosts", `${legacyHost}.json`),
       join(box.home, ".mozilla/native-messaging-hosts", `${legacyHost}.json`),
     ];
+    const chromeOrigins = { allowed_origins: [`chrome-extension://${EXTENSION_ID}/`] };
+    const firefoxExtensions = { allowed_extensions: ["hermes-chrome-control@sudipnext.github.io"] };
     // What a 0.2.1 install.sh left: versions, the extension folder, launchers, manifests, the command, the log.
     mkdirSync(join(legacyRoot, "0.2.1"), { recursive: true });
     writeFileSync(join(legacyRoot, "0.2.1/VERSION"), "0.2.1\n");
@@ -243,11 +245,18 @@ describe("install.sh from a local tarball", () => {
     writeFileSync(join(legacyRoot, "extension/manifest.json"), JSON.stringify({ version: "0.2.1" }));
     mkdirSync(join(legacyRoot, "bin"));
     writeFileSync(join(legacyRoot, "bin/hermes-chrome-control"), "#!/bin/sh\n", { mode: 0o755 });
-    for (const manifest of legacyManifests) {
+    legacyManifests.forEach((manifest, i) => {
       mkdirSync(dirname(manifest), { recursive: true });
-      writeFileSync(manifest, JSON.stringify({ name: legacyHost, path: join(legacyRoot, "bin/hermes-chrome-control-host") }));
-    }
+      const allowed = i === 0 ? chromeOrigins : firefoxExtensions;
+      writeFileSync(
+        manifest,
+        JSON.stringify({ name: legacyHost, description: "old", path: join(legacyRoot, "bin/hermes-chrome-control-host"), type: "stdio", ...allowed }),
+      );
+    });
     writeFileSync(join(legacyRoot, "manifests.txt"), `${legacyManifests.join("\n")}\n`);
+    // A launcher a development install (scripts/install.sh) put next to a manifest.
+    const devLauncher = join(dirname(legacyManifests[0]!), "hermes-chrome-control-host");
+    writeFileSync(devLauncher, "#!/bin/sh\n# hermes-chrome-control dev launcher\n", { mode: 0o755 });
     mkdirSync(join(box.home, ".local/bin"), { recursive: true });
     symlinkSync(join(legacyRoot, "bin/hermes-chrome-control"), join(box.home, ".local/bin/hermes-chrome-control"));
     mkdirSync(join(box.home, ".local/state/hermes-chrome-control"), { recursive: true });
@@ -257,8 +266,17 @@ describe("install.sh from a local tarball", () => {
     expect(r.status, r.stderr + r.stdout).toBe(0);
     expectInstalled(box, [".config/google-chrome"]);
     expect(existsSync(join(box.home, ".mozilla/native-messaging-hosts", `${NATIVE_HOST_NAME}.json`))).toBe(true);
-    // The old manifests, install directory and log are gone...
-    for (const manifest of legacyManifests) expect(existsSync(manifest), manifest).toBe(false);
+    // The old manifests stay under the old name, for add-ons still on 0.2.x, but start the new host...
+    const launcher = join(box.root, "bin/hermes-browser-control-host");
+    legacyManifests.forEach((manifest, i) => {
+      const m = JSON.parse(readFileSync(manifest, "utf8"));
+      expect(m, manifest).toEqual({ name: legacyHost, description: "old", path: launcher, type: "stdio", ...(i === 0 ? chromeOrigins : firefoxExtensions) });
+      expect(r.stdout).toContain(`Kept the old host name working for 0.2.x add-ons: ${manifest}`);
+    });
+    expect(readFileSync(join(box.root, "manifests.txt"), "utf8").split("\n")).toEqual(expect.arrayContaining(legacyManifests));
+    expect(existsSync(devLauncher)).toBe(false);
+    expect(r.stdout).not.toContain("stays disconnected");
+    // ...and the old install directory and log are gone...
     expect(existsSync(join(box.home, ".local/state/hermes-chrome-control"))).toBe(false);
     expect(existsSync(join(box.root, "0.2.1"))).toBe(false);
     // ...and the old directory is a link to the new one, so Chrome still loads the extension from <old>/extension.
@@ -277,13 +295,36 @@ describe("install.sh from a local tarball", () => {
     const again = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open"]);
     expect(again.status, again.stderr).toBe(0);
     expect(again.stdout).not.toContain("Removed the old");
+    expect(again.stdout).not.toContain("Kept the old host name");
     expect(box.hermesCalls()).toEqual([addCall, "mcp remove chrome-control", addCall]);
+    for (const manifest of legacyManifests) expect(JSON.parse(readFileSync(manifest, "utf8")).path).toBe(launcher);
+    expect(readFileSync(join(box.root, "manifests.txt"), "utf8").split("\n")).toEqual(expect.arrayContaining(legacyManifests));
 
     const removed = box.run(uninstallSh(), ["--yes"]);
     expect(removed.status, removed.stderr).toBe(0);
+    for (const manifest of legacyManifests) expect(existsSync(manifest), manifest).toBe(false);
     expect(existsSync(box.root)).toBe(false);
     expect(() => lstatSync(legacyRoot)).toThrow();
     expect(existsSync(join(box.home, ".local/bin/hermes-chrome-control"))).toBe(false);
+  });
+
+  it("leaves a file under the old host name alone when it isn't a host manifest for it", () => {
+    const box = sandbox();
+    mkdirSync(join(box.home, ".local/share/hermes-chrome-control"), { recursive: true });
+    const dir = join(box.home, ".config/google-chrome/NativeMessagingHosts");
+    const other = join(dir, "com.sudipnext.hermes_chrome_control.json");
+    const broken = join(box.home, ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.sudipnext.hermes_chrome_control.json");
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(dirname(broken), { recursive: true });
+    const otherBody = JSON.stringify({ name: "com.example.other", path: "/opt/other-host" });
+    writeFileSync(other, otherBody);
+    writeFileSync(broken, "{ not json");
+    const r = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(readFileSync(other, "utf8")).toBe(otherBody);
+    expect(readFileSync(broken, "utf8")).toBe("{ not json");
+    expect(r.stderr).toContain(`${broken} is not valid JSON; leaving it alone`);
+    expect(r.stdout).not.toContain("Kept the old host name");
   });
 
   it("--no-hermes after an install from before the rename says to drop the old entry", () => {
