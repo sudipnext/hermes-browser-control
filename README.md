@@ -305,7 +305,7 @@ covered (`[target_covered]` names the element on top). Results name what was act
 | `find` | `query?`, `role?`, `limit?`, `tabId?` | Ranked search by words and/or role, no `read_page` needed; each match has ref, role, name, `inViewport` and the `container` text that tells duplicates apart |
 | `get_text` | `max_chars?`, `tabId?` | Readable text of the page (main/article region when present) |
 | `form_input` | `ref` or `target`, `value`, `tabId?` | Set a select, checkbox, radio, input, textarea or contenteditable editor, firing input/change events |
-| `js` | `code`, `timeoutMs?`, `max_chars?`, `tabId?` | Run JavaScript in the page (promises and top-level await); returns the value as JSON |
+| `js` | `code`, `mode?` (`read` default, or `write`), `timeoutMs?`, `max_chars?`, `tabId?` | Last resort for reading computed data: run JavaScript (promises and top-level await) and return the value as JSON. Read mode refuses page changes (clicks, focus, DOM/attribute/value/style writes, navigation, non-GET requests) with `js_read_only`; `write` runs in the page with no limits and hints at the dedicated tools when the code clicked or typed |
 | `dialog` | `action` (`accept` / `dismiss`), `text?`, `tabId?` | Answer the open `alert` / `confirm` / `prompt` |
 | `read_console` | `pattern?`, `level?`, `limit?`, `clear?`, `tabId?` | Console messages, uncaught exceptions and browser messages, with time, level and source (Chrome) |
 | `read_network` | `urlPattern?`, `method?`, `status?`, `resourceType?`, `limit?`, `clear?`, `bodyFor?`, `tabId?` | Requests with status, type, duration and size; `bodyFor` returns one request's headers and bodies (Chrome) |
@@ -537,7 +537,8 @@ The unsigned build (`extension-firefox/` in the install directory, or
 
 - **What works:** every tool except `read_console` and `read_network`, which fail with
   `not_yet_supported_in_firefox` (capturing needs Chrome's DevTools protocol). Tabs in the "Hermes" group, `navigate`, `screenshot`, `get_text`,
-  `js`, `read_page`/`find` with refs (same tree format as Chrome; same-origin frames
+  `js` (read mode runs in the page's world under a guard scoped to the call, since Firefox
+  can't eval in an isolated world; the page's own scripts are untouched), `read_page`/`find` with refs (same tree format as Chrome; same-origin frames
   expanded, cross-origin ones marked), and the whole safety layer: site approval, Allow
   all sites, the blocklist, the sensitive-field guard, Stop and Pause, the control bar.
 - **Input, synthetic or trusted:** see [Trusted input in Firefox](#trusted-input-in-firefox).

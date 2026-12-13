@@ -85,6 +85,7 @@ code instead.
 | `page_unresponsive`, `timeout` | No answer in time; the call may have run |
 | `wait_timeout` | `wait_for`'s conditions didn't hold in time; carries the url, title and visible text near the expected content |
 | `script_error` | The `js` code threw or never finished |
+| `js_read_only` | `js` code in read mode (the default) tried to change the page: a click, focus, DOM/attribute/value/style write, navigation, or a non-GET request. It was stopped and nothing changed (`partial` only if a navigation had already started). Use the action tools, or `mode: "write"` |
 | `stopped_by_user`, `paused_by_user` | The user pressed Stop or Pause |
 | `debugger_canceled`, `debugger_unavailable` | Chrome's debugger was canceled or can't attach |
 | `untrusted_input_rejected`, `not_yet_supported_in_firefox` | Firefox can't do this step |
