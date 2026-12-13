@@ -2,82 +2,118 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <title>Hermes Browser Control</title>
 <style>
-  body { margin: 0; width: 320px; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #202124; }
-  header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #e8eaed; }
-  h1 { flex: 1; margin: 0; font-size: 14px; }
-  h1 small { display: block; color: #5f6368; font-size: 11px; font-weight: normal; }
-  .logo { display: block; width: 24px; height: 24px; }
-  .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
-  .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9aa0a6; }
-  .status[data-state="connected"]::before { background: #188038; }
-  .status[data-state="paused"]::before { background: #f9ab00; }
-  section { padding: 10px 14px; }
-  h2 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: #5f6368; text-transform: uppercase; letter-spacing: 0.04em; }
-  ul { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
-  li { padding: 6px 0; border-bottom: 1px solid #f1f3f4; }
+  :root {
+    --bg: #fff; --text: #1f1f1f; --muted: #5f6368; --line: #e8eaed; --soft: #f1f3f4;
+    --btn: #eceef1; --btn-hover: #e0e3e7; --accent: #f57c1f;
+    --ok: #188038; --warn: #f9ab00; --off: #9aa0a6;
+    --stop: #d93025; --stop-hover: #c5221f; --allow: #1a73e8; --allow-hover: #1765cc; --focus: #1a73e8;
+    --info-bg: #e8f0fe; --danger-bg: #fce8e6; --danger-text: #a50e0e;
+    --badge-bg: #fde7d3; --badge-text: #a0480b; --switch-off: #bdc1c6; --switch-on: #c5221f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #202124; --text: #e8eaed; --muted: #9aa0a6; --line: #3c4043; --soft: #2a2b2e;
+      --btn: #35363a; --btn-hover: #404145; --ok: #81c995; --warn: #fdd663; --off: #80868b;
+      --stop: #e2483d; --stop-hover: #ee675c; --allow: #4c8df6; --allow-hover: #6aa1f8; --focus: #8ab4f8;
+      --info-bg: #1f2a3d; --danger-bg: #3c1f1e; --danger-text: #f6aea9;
+      --badge-bg: #4a2c12; --badge-text: #fcc89b; --switch-off: #5f6368; --switch-on: #e2483d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 360px; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; }
+  h1 { flex: 1; min-width: 0; margin: 0; font-size: 14px; font-weight: 600; line-height: 1.3; }
+  h1 small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+  .logo { display: block; flex: none; width: 28px; height: 28px; }
+  .status { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 999px; background: var(--soft); font-size: 12px; font-weight: 600; }
+  .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
+  .status[data-state="connected"]::before { background: var(--ok); }
+  .status[data-state="paused"]::before { background: var(--warn); }
+  .connection { margin: 0 16px 12px; padding: 8px 10px; border-radius: 8px; background: var(--soft); color: var(--muted); font-size: 12px; }
+  .connection strong { color: var(--text); font-weight: 600; }
+  .connection[data-state="disconnected"] { background: var(--danger-bg); color: var(--danger-text); }
+  .connection[data-state="disconnected"] strong { color: inherit; }
+  .input-mode { margin: 4px 0 0; }
+  .input-mode strong[data-mode="trusted"] { color: var(--ok); }
+  .input-mode strong[data-mode="synthetic"] { color: var(--warn); }
+  section { padding: 12px 16px; border-top: 1px solid var(--line); }
+  h2 { margin: 0 0 8px; color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+  .summary { min-height: 1.45em; margin: -4px 0 10px; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+  ul { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow: auto; }
+  li { padding: 6px 0; border-bottom: 1px solid var(--line); }
   li:last-child { border-bottom: 0; }
   .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-  .url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5f6368; font-size: 12px; }
-  .badge { margin-left: 4px; padding: 0 6px; border-radius: 8px; background: #fde7d3; color: #a0480b; font-size: 11px; font-weight: 600; }
-  .empty { color: #5f6368; }
-  footer { display: flex; gap: 8px; padding: 10px 14px 14px; }
-  button { flex: 1; padding: 8px; border: 0; border-radius: 6px; font: 600 13px system-ui, sans-serif; cursor: pointer; background: #e8eaed; color: #202124; }
-  button:hover { background: #dadce0; }
-  button.stop { background: #d93025; color: #fff; }
-  button.stop:hover { background: #ea4335; }
-  button.allow { background: #1a73e8; color: #fff; }
-  button.allow:hover { background: #4285f4; }
-  button.small { flex: 0; padding: 3px 8px; font-size: 12px; }
-  .actions { display: flex; gap: 6px; margin-top: 6px; }
-  .actions button { padding: 6px; font-size: 12px; }
-  #approvals li { border-bottom: 0; padding: 8px; margin-bottom: 6px; border-radius: 8px; background: #e8f0fe; }
+  .url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .badge { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: var(--badge-bg); color: var(--badge-text); font-size: 10.5px; font-weight: 600; vertical-align: 1px; }
+  .empty { margin: 0; color: var(--muted); font-size: 12px; }
+  button { padding: 8px 12px; border: 0; border-radius: 8px; font: 600 13px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer; background: var(--btn); color: var(--text); }
+  button:hover { background: var(--btn-hover); }
+  button:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  button.stop { background: var(--stop); color: #fff; }
+  button.stop:hover { background: var(--stop-hover); }
+  button.allow { background: var(--allow); color: #fff; }
+  button.allow:hover { background: var(--allow-hover); }
+  button.small { flex: none; padding: 4px 10px; border-radius: 6px; font-size: 12px; }
+  .actions { display: flex; gap: 6px; margin-top: 8px; }
+  .actions button { flex: 1; padding: 6px; font-size: 12px; }
+  #approvals-section { background: var(--info-bg); }
+  #approvals li { border-bottom: 0; padding: 0 0 8px; }
+  #approvals .title { white-space: normal; }
   li.site { display: flex; align-items: center; gap: 8px; }
   li.site .title { flex: 1; min-width: 0; }
-  .decision-deny { color: #d93025; }
-  details { padding: 0 14px 10px; }
-  summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #5f6368; text-transform: uppercase; letter-spacing: 0.04em; }
-  textarea { box-sizing: border-box; width: 100%; height: 160px; margin-top: 6px; font: 11px/1.4 ui-monospace, monospace; }
-  .row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
-  #blocklist-status { flex: 1; color: #5f6368; font-size: 12px; }
-  #blocklist-status[data-error] { color: #d93025; }
-  .setting { border-bottom: 1px solid #e8eaed; }
+  .decision-deny { color: var(--stop); }
+  h3 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+  details .empty { margin-top: 6px; }
+  textarea { width: 100%; height: 150px; margin-top: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: 11px/1.4 ui-monospace, monospace; resize: vertical; }
+  .row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+  #blocklist-status { flex: 1; color: var(--muted); font-size: 12px; }
+  #blocklist-status[data-error] { color: var(--stop); }
   .switch-row { display: flex; align-items: center; gap: 10px; cursor: pointer; }
   .switch-row .text { flex: 1; }
-  .switch-row .text strong { font-weight: 600; }
-  .switch-row .text span { color: #5f6368; }
+  .switch-row .text strong { display: block; font-weight: 600; }
+  .switch-row .text span { color: var(--muted); font-size: 12px; }
   input[role="switch"] {
     appearance: none; flex: none; position: relative; width: 32px; height: 18px; margin: 0;
-    border-radius: 9px; background: #bdc1c6; cursor: pointer; transition: background 150ms ease;
+    border-radius: 9px; background: var(--switch-off); cursor: pointer; transition: background 150ms ease;
   }
   input[role="switch"]::after {
     content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px;
     border-radius: 50%; background: #fff; transition: transform 150ms ease;
   }
-  input[role="switch"]:checked { background: #c5221f; }
+  input[role="switch"]:checked { background: var(--switch-on); }
   input[role="switch"]:checked::after { transform: translateX(14px); }
-  input[role="switch"]:focus-visible { outline: 2px solid #1a73e8; outline-offset: 2px; }
-  .confirm { margin-top: 8px; padding: 8px; border-radius: 8px; background: #fce8e6; }
+  input[role="switch"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .confirm { margin-top: 8px; padding: 10px; border-radius: 8px; background: var(--danger-bg); }
   .confirm p { margin: 0; }
-  button.danger { background: #c5221f; color: #fff; }
-  button.danger:hover { background: #d93025; }
-  .input-mode { margin: 0 0 8px; color: #5f6368; font-size: 12px; }
-  .input-mode strong[data-mode="trusted"] { color: #188038; }
-  .input-mode strong[data-mode="synthetic"] { color: #b06000; }
-  .note { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: #fce8e6; color: #a50e0e; font-size: 12px; }
+  button.danger { background: var(--switch-on); color: #fff; }
+  button.danger:hover { background: var(--stop-hover); }
+  .note { margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; background: var(--danger-bg); color: var(--danger-text); font-size: 12px; }
+  footer { display: flex; gap: 8px; padding: 12px 16px 8px; border-top: 1px solid var(--line); }
+  footer button { flex: 1; }
+  .meta { margin: 0; padding: 0 16px 12px; color: var(--muted); font-size: 11px; text-align: center; }
+  @media (prefers-reduced-motion: reduce) { input[role="switch"], input[role="switch"]::after { transition: none; } }
 </style>
 </head>
 <body>
 <header>
-  <img class="logo" src="icons/icon-32.png" srcset="icons/icon-48.png 2x" width="24" height="24" alt="">
+  <img class="logo" src="icons/icon-32.png" srcset="icons/icon-48.png 2x" width="28" height="28" alt="">
   <h1>Hermes Browser Control<small>Acts only in the "Hermes" tab group</small></h1>
   <span id="status" class="status" data-state="disconnected">Disconnected</span>
 </header>
-<p id="input-mode" class="input-mode" hidden></p>
-<section class="setting">
+<div id="connection" class="connection" data-state="disconnected" role="status">
+  <span id="connection-detail">Checking the connection…</span>
+  <p id="input-mode" class="input-mode" hidden></p>
+</div>
+<section>
+  <h2>Site access</h2>
+  <p id="policy" class="summary"></p>
   <label class="switch-row" for="allow-all">
-    <span class="text"><strong>Allow all sites</strong> <span>— Hermes acts without asking</span></span>
+    <span class="text"><strong>Allow all sites</strong><span>Hermes acts without asking first</span></span>
     <input id="allow-all" type="checkbox" role="switch">
   </label>
   <div id="allow-all-confirm" class="confirm" hidden>
@@ -101,22 +137,23 @@
   <h2>Sites</h2>
   <p id="sites-override" class="note" hidden>Allow all sites is on, so Hermes doesn't ask and this list isn't used. It applies again when you turn the setting off.</p>
   <ul id="sites"></ul>
-  <p id="no-sites" class="empty" hidden>No sites allowed yet. Hermes asks before acting on a new site.</p>
+  <p id="no-sites" class="empty" hidden>None yet. Hermes asks before acting on a new site.</p>
+  <details>
+    <summary>Blocked sites</summary>
+    <p class="empty">Hermes never opens or acts on these. One rule per line: <code>host</code>, <code>*.host</code>, <code>host/path</code> or <code>scheme://*</code>; text after # is a note.</p>
+    <textarea id="blocklist" spellcheck="false" aria-label="Blocked sites"></textarea>
+    <div class="row">
+      <span id="blocklist-status"></span>
+      <button id="blocklist-reset" class="small" type="button">Reset</button>
+      <button id="blocklist-save" class="small" type="button">Save</button>
+    </div>
+  </details>
 </section>
-<details>
-  <summary>Blocked sites</summary>
-  <p class="empty">Hermes never opens or acts on these. One rule per line: <code>host</code>, <code>*.host</code>, <code>host/path</code> or <code>scheme://*</code>; text after # is a note.</p>
-  <textarea id="blocklist" spellcheck="false"></textarea>
-  <div class="row">
-    <span id="blocklist-status"></span>
-    <button id="blocklist-reset" class="small" type="button">Reset</button>
-    <button id="blocklist-save" class="small" type="button">Save</button>
-  </div>
-</details>
 <footer>
   <button id="pause" type="button">Pause</button>
   <button id="stop" class="stop" type="button">Stop all</button>
 </footer>
+<p id="version" class="meta"></p>
 <script src="popup.js" type="module"></script>
 </body>
 </html>

@@ -20,6 +20,7 @@ import {
   isErrorResponse,
   isResponse,
 } from "@hermes-browser-control/shared";
+import { activityLabel } from "./activity.js";
 import { AgentControl, STOPPED_MESSAGE } from "./control.js";
 import type { Driver, DriverContext } from "./driver.js";
 import { runBatch } from "./batch.js";
@@ -63,7 +64,13 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       },
       send: (tabId, message) => api.tabs.sendMessage(tabId, message),
     },
-    (tabId) => ({ active: isActive(), paused: control.state.paused, approval: guard.pendingFor(tabId), allowAllSites }),
+    (tabId) => ({
+      active: isActive(),
+      paused: control.state.paused,
+      approval: guard.pendingFor(tabId),
+      allowAllSites,
+      activity: activityLabel(control.current),
+    }),
     log,
   );
 
@@ -322,6 +329,8 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       approvals: guard.pending(),
       inputMode: input?.inputMode ?? driver.inputMode,
       ...(inputNote ? { inputNote } : {}),
+      browser: driver.browser,
+      ...(connected ? { hostName: connection.hostName } : {}),
     };
   }
 

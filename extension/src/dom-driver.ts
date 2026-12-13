@@ -1071,9 +1071,10 @@ export class DomDriver implements Driver {
     );
   }
 
-  private pointer(tabId: number, x: number, y: number, action: PointerAction): void {
+  /** Show the agent pointer moving to (x, y); resolves when it got there. */
+  private async pointer(tabId: number, x: number, y: number, action: PointerAction): Promise<void> {
     try {
-      this.ctx.overlay.pointer(tabId, { type: POINTER_MESSAGE_TYPE, x, y, action });
+      await this.ctx.overlay.pointer(tabId, { type: POINTER_MESSAGE_TYPE, x, y, action });
     } catch {
       // The overlay is cosmetic.
     }
@@ -1087,7 +1088,7 @@ export class DomDriver implements Driver {
     clickCount: number,
     modifierMask: number,
   ): Promise<PointOut & { inputMode: InputMode }> {
-    this.pointer(tabId, x, y, "click");
+    await this.pointer(tabId, x, y, "click");
     // Hermes can't drive a file chooser in either mode: refuse before clicking.
     if (button === "left" && (await this.agent<boolean>(tabId, "fileChooserAt", x, y))) {
       throw untrusted("this click opens a file chooser, which Hermes can't drive in Firefox", {
@@ -1123,7 +1124,7 @@ export class DomDriver implements Driver {
     const p = (params ?? {}) as PointParams;
     const tabId = await this.tabId(p);
     const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target);
-    this.pointer(tabId, at.x, at.y, "move");
+    await this.pointer(tabId, at.x, at.y, "move");
     if (await this.viaBidi(tabId, () => moveActions(at.x, at.y))) return { tabId, ...at, inputMode: "trusted" };
     await this.agent(tabId, "mouseMove", at.x, at.y);
     return { tabId, ...at, inputMode: "synthetic" };
@@ -1143,13 +1144,15 @@ export class DomDriver implements Driver {
     if ((p.fromRef !== undefined || p.fromTarget !== undefined) && (p.toRef !== undefined || p.toTarget !== undefined)) {
       from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false, p.fromTarget);
     }
-    this.pointer(tabId, from.x, from.y, "drag");
+    await this.pointer(tabId, from.x, from.y, "move");
+    // The pointer travels with the drag, which runs as one sequence here.
+    const arrived = this.pointer(tabId, to.x, to.y, "drag");
     let inputMode: InputMode = "trusted";
     if (!(await this.viaBidi(tabId, () => dragActions(from, to, steps)))) {
       inputMode = "synthetic";
       await this.agent(tabId, "drag", { x: from.x, y: from.y }, { x: to.x, y: to.y }, steps);
     }
-    this.pointer(tabId, to.x, to.y, "drag");
+    await arrived;
     return { tabId, ...to, ...dragEnds(from, to), inputMode, ...reResolvedOf(firstFrom, to) };
   }
 
@@ -1165,7 +1168,7 @@ export class DomDriver implements Driver {
     // Scrolling into view only needs it visible, not clickable.
     const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target, false);
     if (intoView) return { tabId, ...at, scrolledIntoView: true };
-    this.pointer(tabId, at.x, at.y, "scroll");
+    await this.pointer(tabId, at.x, at.y, "scroll");
     if (await this.viaBidi(tabId, () => scrollActions(at.x, at.y, deltaX, deltaY))) return { tabId, ...at, inputMode: "trusted" };
     await this.agent(tabId, "scroll", at.x, at.y, deltaX, deltaY);
     return { tabId, ...at, inputMode: "synthetic" };

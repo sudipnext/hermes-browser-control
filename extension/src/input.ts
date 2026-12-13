@@ -82,8 +82,11 @@ export interface TabView {
 export interface InputControllerOptions {
   /** Element refs; without it, only x/y coordinates are accepted. */
   refs?: RefResolver;
-  /** Delivers pointer events to the tab's content side (the overlay). */
-  notifyPointer?: (tabId: number, message: PointerMessage) => void;
+  /**
+   * Delivers pointer events to the tab's content side (the overlay);
+   * resolves when the pointer has arrived, so the input lands with it.
+   */
+  notifyPointer?: (tabId: number, message: PointerMessage) => void | Promise<void>;
   /**
    * Hides the tab's overlay so it stays out of screenshots; resolves once it
    * is hidden, to a function that shows it again.
@@ -582,9 +585,10 @@ export class InputController {
     );
   }
 
-  private pointer(tabId: number, x: number, y: number, action: PointerAction): void {
+  /** Show the agent pointer moving to (x, y); resolves when it got there. */
+  private async pointer(tabId: number, x: number, y: number, action: PointerAction): Promise<void> {
     try {
-      this.options.notifyPointer?.(tabId, { type: POINTER_MESSAGE_TYPE, x, y, action });
+      await this.options.notifyPointer?.(tabId, { type: POINTER_MESSAGE_TYPE, x, y, action });
     } catch {
       // The overlay is cosmetic.
     }
@@ -631,7 +635,7 @@ export class InputController {
     clickCount: number,
     modifiers: number,
   ): Promise<void> {
-    this.pointer(tabId, x, y, "click");
+    await this.pointer(tabId, x, y, "click");
     await this.throughOverlay(tabId, async () => {
       await this.mouse(tabId, { type: "mouseMoved", x, y, modifiers });
       for (let n = 1; n <= clickCount; n++) {
@@ -645,7 +649,7 @@ export class InputController {
     const p = (params ?? {}) as PointParams;
     const tabId = await this.tabId(p);
     const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target);
-    this.pointer(tabId, at.x, at.y, "move");
+    await this.pointer(tabId, at.x, at.y, "move");
     await this.throughOverlay(tabId, () => this.mouse(tabId, { type: "mouseMoved", x: at.x, y: at.y }));
     return { tabId, ...at };
   }
@@ -665,16 +669,18 @@ export class InputController {
     if ((p.fromRef !== undefined || p.fromTarget !== undefined) && (p.toRef !== undefined || p.toTarget !== undefined)) {
       from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false, p.fromTarget);
     }
-    this.pointer(tabId, from.x, from.y, "drag");
+    await this.pointer(tabId, from.x, from.y, "move");
     await this.throughOverlay(tabId, async () => {
       await this.mouse(tabId, { type: "mouseMoved", x: from.x, y: from.y });
       await this.mouse(tabId, { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 });
+      // The pointer travels with the drag; the drop waits for it to arrive.
+      const arrived = this.pointer(tabId, to.x, to.y, "drag");
       for (let i = 1; i <= steps; i++) {
         const x = round2(from.x + ((to.x - from.x) * i) / steps);
         const y = round2(from.y + ((to.y - from.y) * i) / steps);
         await this.mouse(tabId, { type: "mouseMoved", x, y, button: "left", buttons: 1 });
       }
-      this.pointer(tabId, to.x, to.y, "drag");
+      await arrived;
       await this.mouse(tabId, { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
     });
     return { tabId, ...to, ...dragEnds(from, to), ...reResolvedOf(firstFrom, to) };
@@ -693,7 +699,7 @@ export class InputController {
     const at = await this.point(tabId, p.x, p.y, p.ref, "point", true, p.target, false);
     if (intoView) return { tabId, ...at, scrolledIntoView: true };
     const { x, y } = at;
-    this.pointer(tabId, x, y, "scroll");
+    await this.pointer(tabId, x, y, "scroll");
     await this.throughOverlay(tabId, async () => {
       await this.mouse(tabId, { type: "mouseMoved", x, y });
       await this.mouse(tabId, { type: "mouseWheel", x, y, deltaX, deltaY });

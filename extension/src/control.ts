@@ -72,6 +72,13 @@ export class AgentControl {
     return { paused: this.paused, pending: this.pending.size };
   }
 
+  /** The method of the newest request running or waiting, or null when idle. */
+  get current(): string | null {
+    let method: string | null = null;
+    for (const entry of this.pending) method = entry.method;
+    return method;
+  }
+
   /**
    * Run one message through `exec` (the dispatcher), subject to Stop and
    * Pause. Non-requests go straight through.

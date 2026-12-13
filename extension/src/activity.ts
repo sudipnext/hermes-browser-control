@@ -1,0 +1,29 @@
+// What the control bar says the agent is doing, from the method it runs.
+import { Methods } from "@hermes-browser-control/shared";
+
+const LABELS: Record<string, string> = {
+  [Methods.TabsList]: "Looking at tabs",
+  [Methods.TabCreate]: "Opening a tab",
+  [Methods.TabClose]: "Closing a tab",
+  [Methods.TabSelect]: "Switching tabs",
+  [Methods.Navigate]: "Loading a page",
+  [Methods.Screenshot]: "Looking at the page",
+  [Methods.Click]: "Clicking",
+  [Methods.MouseMove]: "Moving the pointer",
+  [Methods.Drag]: "Dragging",
+  [Methods.Scroll]: "Scrolling",
+  [Methods.Type]: "Typing",
+  [Methods.Key]: "Pressing keys",
+  [Methods.ReadPage]: "Reading the page",
+  [Methods.Find]: "Searching the page",
+  [Methods.GetText]: "Reading the page",
+  [Methods.FormInput]: "Filling in a form",
+  [Methods.Evaluate]: "Running a script",
+  [Methods.Dialog]: "Answering a dialog",
+};
+
+/** A short present-tense label, or null for methods the user needn't see. */
+export function activityLabel(method: string | null | undefined): string | null {
+  if (!method) return null;
+  return LABELS[method] ?? "Working";
+}

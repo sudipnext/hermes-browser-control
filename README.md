@@ -15,9 +15,9 @@ logins, cookies and extensions.
   invisible to it. The first action on each new site asks you (allow once, always,
   or deny), and a block list keeps it off banking, payment, password manager and
   browser pages by default.
-- **What you see.** A controlled tab shows the agent's cursor, a glow while it works,
-  and a control bar with Pause and Stop. You can stop it, or take over the tab, at
-  any time.
+- **What you see.** A controlled tab shows the agent's cursor moving to each click, a
+  glow while it works, and a control bar that says what the agent is doing, with Take
+  over (pause) and Stop. You can stop it, or take over the tab, at any time.
 - **Who it's for.** Hermes users who want the agent to do things on sites they are
   already signed in to, while watching it and keeping the final say.
 - **How it differs from headless automation.** Tools like Playwright or Puppeteer
@@ -236,8 +236,13 @@ request ids so responses reach the client that asked.
   "Hermes". `tab_create` opens one there (creating the group if needed); your other tabs
   are invisible to it. Drag a tab out of the group to take it back.
 - **What you see.** A controlled tab shows the agent's pointer, a glow while a request
-  runs, and a control bar at the bottom with Pause and Stop. Chrome also shows its own
-  "Hermes Browser Control started debugging this browser" banner while attached.
+  runs, and a control bar at the bottom that says what the agent is doing ("Clicking",
+  "Typing"), with Take over (pause) and Stop. The pointer travels to each point before
+  the input lands there: a short curved move, longer for farther targets (120-400 ms),
+  instant in a tab you can't see or with reduced motion turned on. The overlay never
+  takes the page's input and isn't in the agent's screenshots. Light and dark follow
+  your system. Chrome also shows its own "Hermes Browser Control started debugging this
+  browser" banner while attached.
 - **Approval prompts.** Reading a page needs no approval. The first action (click, type,
   scroll, `js`, ...) on a new site shows a prompt in the control bar and the toolbar
   popup: **Allow once** (until Stop or the browser closes), **Always allow this site**, or
@@ -245,7 +250,7 @@ request ids so responses reach the client that asked.
   in the popup with Revoke.
 - **Stop and Pause.** **Stop** (control bar, or the popup's Stop all) cancels everything
   the agent is doing, detaches from all tabs, and tells the agent you stopped it.
-  **Pause** holds the agent's next calls until you press Resume (after 25 s they fail with
+  **Pause** (Take over on the control bar) holds the agent's next calls until you press Resume (after 25 s they fail with
   `paused_by_user`, so the agent knows to wait).
 - **Blocklist and sensitive fields.** Browser pages, the Web Store, account security,
   password managers, payment, banking and crypto sites are blocked by default (edit the
