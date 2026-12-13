@@ -4,7 +4,8 @@
 // build` first (`npm test` does that). CHROME_PATH overrides the browser.
 import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createConnection } from "node:net";
+import { createServer } from "node:http";
+import { createConnection, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LineDecoder, encodeLine } from "@hermes-browser-control/shared";
@@ -66,6 +67,83 @@ export async function socketRequest(socketPath: string, message: unknown): Promi
     if (!isBusy(reply) || attempt >= 20) return reply;
     await sleep(50);
   }
+}
+
+export const fixturesDir = join(repoRoot, "bench/fixtures");
+
+export interface FixtureServer {
+  /** http://127.0.0.1:<port> */
+  origin: string;
+  /** The same server as http://localhost:<port>: a different site, for cross-origin frames. */
+  crossOrigin: string;
+  /** URL of a fixture page, e.g. url("form.html"). */
+  url(page: string, query?: string): string;
+  close(): Promise<void>;
+}
+
+/** How long /api/poll holds a request before answering 204 (the page then asks again). */
+const LONG_POLL_MS = 25_000;
+
+/**
+ * Serves bench/fixtures/ (see bench/README.md) on 127.0.0.1 with a random
+ * port, plus two endpoints the fixtures use: /api/results answers after
+ * ?delay= ms (default 1500) and /api/poll is a long-poll that never has news.
+ */
+export async function startFixtureServer(): Promise<FixtureServer> {
+  const sockets = new Set<Socket>();
+  const timers = new Set<NodeJS.Timeout>();
+  const later = (ms: number, run: () => void) => {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      run();
+    }, ms);
+    timers.add(timer);
+  };
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://fixture");
+    if (url.pathname === "/api/results") {
+      const delay = Math.min(Math.max(Number(url.searchParams.get("delay") ?? 1500) || 0, 0), 30_000);
+      later(delay, () => {
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(JSON.stringify({ results: [1, 2, 3].map((n) => ({ id: `r${n}`, title: `Result ${n}` })) }));
+      });
+      return;
+    }
+    if (url.pathname === "/api/poll") {
+      later(LONG_POLL_MS, () => {
+        res.writeHead(204, { "cache-control": "no-store" });
+        res.end();
+      });
+      return;
+    }
+    const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+    const file = join(fixturesDir, name);
+    if (!/^[\w.-]+\.html$/.test(name) || !existsSync(file)) {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end(`no fixture ${name}`);
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    res.end(readFileSync(file));
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as AddressInfo).port;
+  const origin = `http://127.0.0.1:${port}`;
+  return {
+    origin,
+    crossOrigin: `http://localhost:${port}`,
+    url: (page, query) => `${origin}/${page}${query ? `?${query}` : ""}`,
+    close: async () => {
+      for (const timer of timers) clearTimeout(timer);
+      // Long-polls keep connections open; don't wait for them.
+      for (const socket of sockets) socket.destroy();
+      await new Promise((r) => server.close(r));
+    },
+  };
 }
 
 export class TestBrowser {

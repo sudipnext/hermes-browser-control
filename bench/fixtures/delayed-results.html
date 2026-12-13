@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Delayed results</title>
+<style>body { font: 16px sans-serif; margin: 16px; }</style>
+</head>
+<body>
+<main>
+  <h1>Search</h1>
+  <button id="load" type="button">Load results</button>
+  <p id="status" role="status">Idle</p>
+  <ul id="results" aria-label="Results"></ul>
+</main>
+<script>
+  // The results come from /api/results, which the fixture server answers
+  // after 1.5 s (?delay=ms overrides it).
+  window.state = { loads: 0, loaded: false };
+  document.getElementById("load").addEventListener("click", async () => {
+    state.loads++;
+    state.loaded = false;
+    const status = document.getElementById("status");
+    status.textContent = "Loading…";
+    document.getElementById("results").replaceChildren();
+    const delay = new URLSearchParams(location.search).get("delay") ?? "1500";
+    const res = await fetch(`/api/results?delay=${encodeURIComponent(delay)}`);
+    const { results } = await res.json();
+    document.getElementById("results").replaceChildren(
+      ...results.map((r) => {
+        const li = document.createElement("li");
+        const a = document.createElement("a");
+        a.href = `#${r.id}`;
+        a.textContent = r.title;
+        li.append(a);
+        return li;
+      }),
+    );
+    status.textContent = `${results.length} results`;
+    state.loaded = true;
+  });
+</script>
+</body>
+</html>

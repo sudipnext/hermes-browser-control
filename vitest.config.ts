@@ -6,7 +6,7 @@ export default defineConfig({
       {
         test: {
           name: "unit",
-          include: ["{shared,extension,native-host,mcp-server}/test/**/*.test.ts"],
+          include: ["{shared,extension,native-host,mcp-server}/test/**/*.test.ts", "scripts/test/**/*.test.mjs"],
         },
       },
       {

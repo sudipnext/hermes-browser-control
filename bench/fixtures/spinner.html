@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live feed</title>
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  .spinner { width: 24px; height: 24px; border: 3px solid #ccc; border-top-color: #333; border-radius: 50%;
+    animation: spin 0.8s linear infinite; display: inline-block; vertical-align: middle; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Live feed</h1>
+  <p><span class="spinner" role="progressbar" aria-label="Waiting for updates"></span> Waiting for updates…</p>
+  <button id="ping" type="button">Ping</button>
+  <p id="status" role="status">0 pings</p>
+</main>
+<script>
+  // The page never goes quiet: a spinner that never stops and a long-poll
+  // that is always open (/api/poll holds each request ~25 s, then the page
+  // asks again). A "wait until the network is idle" never succeeds here, so
+  // any settle logic must give up after a cap.
+  window.state = { pings: 0, polls: 0 };
+  document.getElementById("ping").addEventListener("click", () => {
+    state.pings++;
+    document.getElementById("status").textContent = `${state.pings} pings`;
+  });
+  async function poll() {
+    for (;;) {
+      state.polls++;
+      try {
+        await fetch("/api/poll");
+      } catch {
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+  }
+  poll();
+</script>
+</body>
+</html>

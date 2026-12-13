@@ -1,0 +1,487 @@
+{
+  "date": "2026-12-13T08:49:32.124Z",
+  "commit": "f8076cde962566d43d70d909410b3c6df2a2e41b",
+  "branch": "bench-fixtures-agent-stats",
+  "browser": "chrome",
+  "chromeVersion": "Google Chrome for Testing 158.0.8127.88",
+  "node": "v26.12.1",
+  "totals": {
+    "scenarios": 8,
+    "achieved": 8,
+    "steps": 50,
+    "failedSteps": 2,
+    "jsSteps": 2,
+    "waitSteps": 1,
+    "fixedWaitMs": 2000,
+    "toolMs": 3847,
+    "wallMs": 6601
+  },
+  "scenarios": [
+    {
+      "scenario": "stale-refs",
+      "fixture": "spa-rerender.html",
+      "achieved": true,
+      "steps": 5,
+      "failedSteps": 1,
+      "jsSteps": 0,
+      "waitSteps": 0,
+      "fixedWaitMs": 0,
+      "toolMs": 112,
+      "wallMs": 2232,
+      "detail": "opened [\"Reminder\"]"
+    },
+    {
+      "scenario": "delayed-results",
+      "fixture": "delayed-results.html",
+      "achieved": true,
+      "steps": 6,
+      "failedSteps": 0,
+      "jsSteps": 0,
+      "waitSteps": 1,
+      "fixedWaitMs": 2000,
+      "toolMs": 2083,
+      "wallMs": 2102,
+      "detail": "get_text has Result 3: true"
+    },
+    {
+      "scenario": "container-disambiguation",
+      "fixture": "duplicate-buttons.html",
+      "achieved": true,
+      "steps": 4,
+      "failedSteps": 0,
+      "jsSteps": 1,
+      "waitSteps": 0,
+      "fixedWaitMs": 0,
+      "toolMs": 52,
+      "wallMs": 65,
+      "detail": "deleted [\"Beta\"]"
+    },
+    {
+      "scenario": "form-fill",
+      "fixture": "form.html",
+      "achieved": true,
+      "steps": 9,
+      "failedSteps": 1,
+      "jsSteps": 0,
+      "waitSteps": 0,
+      "fixedWaitMs": 0,
+      "toolMs": 132,
+      "wallMs": 147,
+      "detail": "submitted {\"name\":\"Ada Lovelace\",\"country\":\"jp\",\"newsletter\":true,\"plan\":\"pro\",\"bio\":\"Mathematician\"}"
+    },
+    {
+      "scenario": "confirm-dialog",
+      "fixture": "confirm.html",
+      "achieved": true,
+      "steps": 4,
+      "failedSteps": 0,
+      "jsSteps": 0,
+      "waitSteps": 0,
+      "fixedWaitMs": 0,
+      "toolMs": 58,
+      "wallMs": 75,
+      "detail": "status \"Account deleted\""
+    },
+    {
+      "scenario": "new-tab",
+      "fixture": "new-tab.html",
+      "achieved": true,
+      "steps": 6,
+      "failedSteps": 0,
+      "jsSteps": 0,
+      "waitSteps": 0,
+      "fixedWaitMs": 0,
+      "toolMs": 102,
+      "wallMs": 136
+    },
+    {
+      "scenario": "never-idle",
+      "fixture": "spinner.html",
+      "achieved": true,
+      "steps": 7,
+      "failedSteps": 0,
+      "jsSteps": 0,
+      "waitSteps": 0,
+      "fixedWaitMs": 0,
+      "toolMs": 654,
+      "wallMs": 668,
+      "detail": "pings after reload 1"
+    },
+    {
+      "scenario": "iframes",
+      "fixture": "iframe.html",
+      "achieved": true,
+      "steps": 9,
+      "failedSteps": 0,
+      "jsSteps": 1,
+      "waitSteps": 0,
+      "fixedWaitMs": 0,
+      "toolMs": 654,
+      "wallMs": 1176,
+      "detail": "frame events [{\"fixture\":\"iframe-child\",\"frame\":\"same\",\"event\":\"subscribe\",\"email\":\"ada@example.com\"},{\"fixture\":\"iframe-child\",\"frame\":\"cross\",\"event\":\"subscribe\",\"email\":\"grace@example.com\"}]"
+    }
+  ],
+  "steps": [
+    {
+      "scenario": "stale-refs",
+      "step": "open the page",
+      "tool": "tab_create",
+      "ms": 41,
+      "ok": true
+    },
+    {
+      "scenario": "stale-refs",
+      "step": "read the list",
+      "tool": "read_page",
+      "ms": 28,
+      "ok": true
+    },
+    {
+      "scenario": "stale-refs",
+      "step": "click Open Reminder (old ref)",
+      "tool": "click",
+      "ms": 11,
+      "ok": false,
+      "code": "stale_ref"
+    },
+    {
+      "scenario": "stale-refs",
+      "step": "read the list again",
+      "tool": "read_page",
+      "ms": 13,
+      "ok": true
+    },
+    {
+      "scenario": "stale-refs",
+      "step": "click Open Reminder (fresh ref)",
+      "tool": "click",
+      "ms": 19,
+      "ok": true
+    },
+    {
+      "scenario": "delayed-results",
+      "step": "open the page",
+      "tool": "tab_create",
+      "ms": 27,
+      "ok": true
+    },
+    {
+      "scenario": "delayed-results",
+      "step": "find the button",
+      "tool": "read_page",
+      "ms": 13,
+      "ok": true
+    },
+    {
+      "scenario": "delayed-results",
+      "step": "click Load results",
+      "tool": "click",
+      "ms": 26,
+      "ok": true
+    },
+    {
+      "scenario": "delayed-results",
+      "step": "read the results right away",
+      "tool": "get_text",
+      "ms": 6,
+      "ok": true,
+      "note": "not loaded yet"
+    },
+    {
+      "scenario": "delayed-results",
+      "step": "wait for the fetch",
+      "tool": "wait",
+      "ms": 2002,
+      "ok": true,
+      "workaround": "sleep",
+      "waitMs": 2000
+    },
+    {
+      "scenario": "delayed-results",
+      "step": "read the results",
+      "tool": "get_text",
+      "ms": 9,
+      "ok": true
+    },
+    {
+      "scenario": "container-disambiguation",
+      "step": "open the page",
+      "tool": "tab_create",
+      "ms": 23,
+      "ok": true
+    },
+    {
+      "scenario": "container-disambiguation",
+      "step": "read the cards",
+      "tool": "read_page",
+      "ms": 16,
+      "ok": true
+    },
+    {
+      "scenario": "container-disambiguation",
+      "step": "find the Delete buttons",
+      "tool": "find",
+      "ms": 7,
+      "ok": true,
+      "note": "2 identical matches, no container in the result"
+    },
+    {
+      "scenario": "container-disambiguation",
+      "step": "click Beta's Delete via js",
+      "tool": "js",
+      "ms": 6,
+      "ok": true,
+      "workaround": "js"
+    },
+    {
+      "scenario": "form-fill",
+      "step": "open the page",
+      "tool": "tab_create",
+      "ms": 33,
+      "ok": true
+    },
+    {
+      "scenario": "form-fill",
+      "step": "read the form",
+      "tool": "read_page",
+      "ms": 19,
+      "ok": true
+    },
+    {
+      "scenario": "form-fill",
+      "step": "set Full name",
+      "tool": "form_input",
+      "ms": 7,
+      "ok": true
+    },
+    {
+      "scenario": "form-fill",
+      "step": "set Country",
+      "tool": "form_input",
+      "ms": 9,
+      "ok": true
+    },
+    {
+      "scenario": "form-fill",
+      "step": "tick newsletter",
+      "tool": "form_input",
+      "ms": 6,
+      "ok": true
+    },
+    {
+      "scenario": "form-fill",
+      "step": "pick Pro",
+      "tool": "form_input",
+      "ms": 8,
+      "ok": true
+    },
+    {
+      "scenario": "form-fill",
+      "step": "set Bio (contenteditable)",
+      "tool": "form_input",
+      "ms": 6,
+      "ok": false,
+      "code": "invalid_params"
+    },
+    {
+      "scenario": "form-fill",
+      "step": "type Bio instead",
+      "tool": "type",
+      "ms": 28,
+      "ok": true
+    },
+    {
+      "scenario": "form-fill",
+      "step": "click Save profile",
+      "tool": "click",
+      "ms": 16,
+      "ok": true
+    },
+    {
+      "scenario": "confirm-dialog",
+      "step": "open the page",
+      "tool": "tab_create",
+      "ms": 25,
+      "ok": true
+    },
+    {
+      "scenario": "confirm-dialog",
+      "step": "find the button",
+      "tool": "read_page",
+      "ms": 12,
+      "ok": true
+    },
+    {
+      "scenario": "confirm-dialog",
+      "step": "click Delete account",
+      "tool": "click",
+      "ms": 13,
+      "ok": true,
+      "note": "result reports the confirm"
+    },
+    {
+      "scenario": "confirm-dialog",
+      "step": "accept the confirm",
+      "tool": "dialog",
+      "ms": 8,
+      "ok": true
+    },
+    {
+      "scenario": "new-tab",
+      "step": "open the page",
+      "tool": "tab_create",
+      "ms": 26,
+      "ok": true
+    },
+    {
+      "scenario": "new-tab",
+      "step": "find the link",
+      "tool": "read_page",
+      "ms": 12,
+      "ok": true
+    },
+    {
+      "scenario": "new-tab",
+      "step": "click Open the report",
+      "tool": "click",
+      "ms": 40,
+      "ok": true,
+      "note": "result doesn't mention the new tab"
+    },
+    {
+      "scenario": "new-tab",
+      "step": "list the tabs",
+      "tool": "tabs_list",
+      "ms": 5,
+      "ok": true
+    },
+    {
+      "scenario": "new-tab",
+      "step": "switch to the new tab",
+      "tool": "tab_select",
+      "ms": 4,
+      "ok": true
+    },
+    {
+      "scenario": "new-tab",
+      "step": "read the report",
+      "tool": "get_text",
+      "ms": 15,
+      "ok": true
+    },
+    {
+      "scenario": "never-idle",
+      "step": "open the page",
+      "tool": "tab_create",
+      "ms": 28,
+      "ok": true
+    },
+    {
+      "scenario": "never-idle",
+      "step": "read the page",
+      "tool": "read_page",
+      "ms": 14,
+      "ok": true
+    },
+    {
+      "scenario": "never-idle",
+      "step": "click Ping",
+      "tool": "click",
+      "ms": 13,
+      "ok": true
+    },
+    {
+      "scenario": "never-idle",
+      "step": "screenshot",
+      "tool": "screenshot",
+      "ms": 554,
+      "ok": true
+    },
+    {
+      "scenario": "never-idle",
+      "step": "reload",
+      "tool": "navigate",
+      "ms": 17,
+      "ok": true
+    },
+    {
+      "scenario": "never-idle",
+      "step": "read again after reload",
+      "tool": "read_page",
+      "ms": 12,
+      "ok": true
+    },
+    {
+      "scenario": "never-idle",
+      "step": "click Ping again",
+      "tool": "click",
+      "ms": 16,
+      "ok": true
+    },
+    {
+      "scenario": "iframes",
+      "step": "open the page",
+      "tool": "tab_create",
+      "ms": 42,
+      "ok": true
+    },
+    {
+      "scenario": "iframes",
+      "step": "read the page",
+      "tool": "read_page",
+      "ms": 18,
+      "ok": true,
+      "note": "cross-origin frame not expanded"
+    },
+    {
+      "scenario": "iframes",
+      "step": "type the email (same-origin)",
+      "tool": "type",
+      "ms": 25,
+      "ok": true
+    },
+    {
+      "scenario": "iframes",
+      "step": "click Subscribe (same-origin)",
+      "tool": "click",
+      "ms": 16,
+      "ok": true
+    },
+    {
+      "scenario": "iframes",
+      "step": "screenshot for coordinates",
+      "tool": "screenshot",
+      "ms": 521,
+      "ok": true
+    },
+    {
+      "scenario": "iframes",
+      "step": "locate the cross-origin frame via js",
+      "tool": "js",
+      "ms": 7,
+      "ok": true,
+      "workaround": "js"
+    },
+    {
+      "scenario": "iframes",
+      "step": "click the email field in the cross-origin frame",
+      "tool": "click",
+      "ms": 10,
+      "ok": true
+    },
+    {
+      "scenario": "iframes",
+      "step": "type the email (cross-origin)",
+      "tool": "type",
+      "ms": 7,
+      "ok": true
+    },
+    {
+      "scenario": "iframes",
+      "step": "press Tab to Subscribe, then Enter",
+      "tool": "key",
+      "ms": 8,
+      "ok": true
+    }
+  ]
+}

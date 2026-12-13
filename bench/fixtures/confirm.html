@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Account settings</title>
+<style>body { font: 16px sans-serif; margin: 16px; }</style>
+</head>
+<body>
+<main>
+  <h1>Account settings</h1>
+  <button id="delete" type="button">Delete account</button>
+  <p id="status" role="status">Account active</p>
+</main>
+<script>
+  // The click handler blocks on window.confirm.
+  window.state = { answers: [] };
+  document.getElementById("delete").addEventListener("click", () => {
+    const yes = window.confirm("Delete your account? This can't be undone.");
+    state.answers.push(yes);
+    document.getElementById("status").textContent = yes ? "Account deleted" : "Account kept";
+  });
+</script>
+</body>
+</html>
