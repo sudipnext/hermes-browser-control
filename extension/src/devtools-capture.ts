@@ -415,7 +415,14 @@ export class DevtoolsCapture {
   private addConsole(tabId: number, entry: ConsoleEntry): void {
     entry.text = truncate(entry.text, CONSOLE_TEXT_MAX_CHARS);
     if (entry.source === undefined) delete entry.source;
-    this.state(tabId).console.push(entry);
+    const ring = this.state(tabId).console;
+    ring.push(entry);
+    // Replays (Runtime.enable, Log.enable) arrive per domain, not in time
+    // order: keep the buffer sorted by time.
+    const items = ring.items;
+    for (let i = items.length - 1; i > 0 && items[i - 1]!.at > items[i]!.at; i--) {
+      [items[i - 1], items[i]] = [items[i]!, items[i - 1]!];
+    }
   }
 
   private navigated(tabId: number, frame: Record<string, any>): void {

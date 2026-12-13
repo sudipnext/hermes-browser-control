@@ -207,6 +207,14 @@ describe("read_console", () => {
     expect([newest.matched, newest.entries.map((e) => e.kind)]).toEqual([5, ["exception", "browser"]]);
   });
 
+  it("keeps messages in time order when replays arrive out of order", () => {
+    const capture = new DevtoolsCapture();
+    capture.onEvent(TAB, "Log.entryAdded", { entry: { level: "error", text: "late", timestamp: 30 } });
+    capture.onEvent(TAB, "Runtime.consoleAPICalled", log("log", "first", 10));
+    capture.onEvent(TAB, "Runtime.consoleAPICalled", log("log", "second", 20));
+    expect(capture.state(TAB).console.items.map((e) => e.text)).toEqual(["first", "second", "late"]);
+  });
+
   it("truncates long messages, drops the oldest past the buffer size, and clears on request", async () => {
     const { api, reader } = setup();
     api.emit("Runtime.consoleAPICalled", log("log", "x".repeat(5000)));
