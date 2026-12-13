@@ -65,6 +65,24 @@ describe("DebuggerSessions", () => {
     expect(api.attachCalls).toBe(2);
   });
 
+  it("lets the user's Cancel be reported as a takeover instead", async () => {
+    const api = new FakeDebugger();
+    const order: string[] = [];
+    const sessions: DebuggerSessions = new DebuggerSessions(api, {
+      onDetached: (t, r) => {
+        order.push(`detached ${t} ${r}`);
+        sessions.clearCanceled(t);
+      },
+      onEnded: (t) => void order.push(`ended ${t}`),
+    });
+    await sessions.send(1, "A");
+    api.external(1, "canceled_by_user");
+    // onDetached runs first, so it can keep the control bar up before onEnded.
+    expect(order).toEqual(["detached 1 canceled_by_user", "ended 1"]);
+    await sessions.send(1, "B");
+    expect(api.attachCalls).toBe(2);
+  });
+
   it("does not report its own detach", async () => {
     const api = new FakeDebugger();
     const detached: unknown[] = [];

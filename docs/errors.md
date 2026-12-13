@@ -83,6 +83,7 @@ code instead.
 | `page_unresponsive`, `timeout` | No answer in time; the call may have run |
 | `script_error` | The `js` code threw or never finished |
 | `stopped_by_user`, `paused_by_user` | The user pressed Stop or Pause |
+| `user_took_over` | The user took the tab over (Take over, Cancel on Chrome's banner, or their own input); stop and ask, it works again after Resume |
 | `debugger_canceled`, `debugger_unavailable` | Chrome's debugger was canceled or can't attach |
 | `untrusted_input_rejected`, `not_yet_supported_in_firefox` | Firefox can't do this step |
 | `bidi_unavailable`, `bidi_failed` | Firefox trusted input (WebDriver BiDi) is off, or failed partway |
