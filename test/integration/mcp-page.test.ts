@@ -329,5 +329,51 @@ describe.skipIf(!chromeAvailable)("page reading and refs against Chrome", () => 
       expect(textOf(await callRaw("click", { ref: blue }))).toMatch(/no button "Add to cart" is on the page now\. Nothing was clicked\..*\[stale_ref\]$/);
       expect(await shop("cart")).toEqual(["red", "red", "red"]);
     });
+
+    it("acts on a target: ambiguous does nothing, within and nth pick one, the result names it", async () => {
+      await call("navigate", { url: `${origin}/shop` });
+      const ambiguous = textOf(await callRaw("click", { target: { text: "add to cart" } }));
+      expect(ambiguous).toMatch(
+        /^2 elements match target \{text "add to cart"\}: e\d+ button "Add to cart" in "Blue mug \$12"; e\d+ button "Add to cart" in "Red mug \$9"\. Nothing was clicked\. Next: .*within.*\[ambiguous_target\]$/,
+      );
+      expect(await shop("cart")).toEqual([]);
+
+      const red = await call("click", { target: { text: "Add to cart", within: "Red mug" } });
+      expect(red).toMatchObject({ role: "button", name: "Add to cart", ref: (await findRed()).ref, x: expect.any(Number), y: expect.any(Number) });
+      await call("click", { target: { role: "button", name: "Add to cart", nth: 0 } });
+      await call("click", { target: { text: "Subscribe", exact: true } });
+      expect(await shop("cart")).toEqual(["red", "blue", "subscribe"]);
+
+      expect(textOf(await callRaw("click", { target: { text: "Unsubscribe" } }))).toMatch(/only matches disabled elements.*\[target_not_actionable\]$/);
+      expect(textOf(await callRaw("click", { target: { text: "Checkout" } }))).toMatch(/^No visible element matches target \{text "Checkout"\}.*\[target_not_found\]$/);
+    });
+
+    it("refuses a covered target and names what covers it", async () => {
+      await shop("cover()");
+      const covered = textOf(await callRaw("click", { target: { text: "Subscribe" } }));
+      expect(covered).toMatch(/resolved to e\d+ button "Subscribe".*<div#banner "We use cookies"> is on top of it.*Nothing was clicked.*\[target_covered\]$/);
+      expect(await shop("cart")).toEqual(["red", "blue", "subscribe"]);
+      await shop("document.getElementById('banner').remove()");
+    });
+
+    it("form_input and type by target, including a contenteditable editor", async () => {
+      expect(await call("form_input", { target: { label: "Email" }, value: "ada@example.com" })).toMatchObject({
+        role: "textbox",
+        name: "Email",
+        value: "ada@example.com",
+      });
+      const message = await call("form_input", { target: { role: "textbox", name: "Message" }, value: "Hello there" });
+      expect(message).toMatchObject({ name: "Message", value: "Hello there" });
+      expect(await shop("document.getElementById('message').textContent")).toBe("Hello there");
+      expect(await shop("edits.length > 0")).toBe(true);
+      await call("form_input", { target: { label: "Message" }, value: "" });
+      expect(await shop("document.getElementById('message').textContent")).toBe("");
+
+      await call("form_input", { target: { placeholder: "you@example.com" }, value: "" });
+      const typed = await call("type", { target: { placeholder: "you@example" }, text: "x@y.z" });
+      expect(typed).toMatchObject({ role: "textbox", name: "Email" });
+      expect(await shop("document.querySelector('input').value")).toBe("x@y.z");
+      expect(await call("scroll", { target: { text: "Blue mug" } })).toMatchObject({ scrolledIntoView: true, role: "heading" });
+    });
   });
 });

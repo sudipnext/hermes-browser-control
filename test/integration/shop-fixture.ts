@@ -1,7 +1,10 @@
 // Fixture for refs across re-renders, shared by the Chrome and Firefox suites:
 // a shop list with two identical "Add to cart" buttons in different cards,
 // re-rendered from scratch by render() the way an SPA replaces its DOM, and
-// a form with a placeholder. Clicks are recorded in window.cart.
+// a form with a placeholder, a contenteditable message editor (labelled like
+// the one in bench/fixtures/form.html) and a disabled
+// button. cover() lays a cookie banner over the page. Clicks are recorded in
+// window.cart, the editor's input events in window.edits.
 export const SHOP_PAGE = `<!doctype html>
 <title>Shop</title>
 <main>
@@ -9,7 +12,10 @@ export const SHOP_PAGE = `<!doctype html>
   <ul id="list"></ul>
   <form aria-label="Newsletter">
     <input aria-label="Email" placeholder="you@example.com">
-    <button type="button">Subscribe</button>
+    <div id="message-label">Message</div>
+    <div id="message" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="message-label">Hi</div>
+    <button type="button" onclick="cart.push('subscribe')">Subscribe</button>
+    <button type="button" disabled>Unsubscribe</button>
   </form>
 </main>
 <script>
@@ -25,4 +31,13 @@ export const SHOP_PAGE = `<!doctype html>
     }));
   };
   render();
+  window.edits = [];
+  document.getElementById("message").addEventListener("input", (e) => edits.push(e.inputType));
+  window.cover = () => {
+    const banner = document.createElement("div");
+    banner.id = "banner";
+    banner.textContent = "We use cookies";
+    banner.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:10";
+    document.body.append(banner);
+  };
 </script>`;

@@ -393,6 +393,25 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(await callError("click", { ref: red })).toMatch(/no button "Add to cart" is on the page now\..*\[stale_ref\]/s);
   });
 
+  it("acts on targets: ambiguous, within, covered, form_input on a contenteditable", async () => {
+    await open("/shop");
+    expect(await callError("click", { target: { text: "Add to cart" } })).toMatch(
+        /^2 elements match target .*in "Blue mug \$12"; .*in "Red mug \$9"\. Nothing was clicked\..*\[ambiguous_target\]$/,
+    );
+    expect(await call("click", { target: { text: "Add to cart", within: "Red mug" } })).toMatchObject({ role: "button", name: "Add to cart" });
+    expect(await page("cart")).toEqual(["red"]);
+
+    await page("cover()");
+    expect(await callError("click", { target: { text: "Subscribe" } })).toMatch(/<div#banner "We use cookies"> is on top of it.*\[target_covered\]$/);
+    await page("document.getElementById('banner').remove()");
+    expect(await page("cart")).toEqual(["red"]);
+
+    expect(await call("form_input", { target: { label: "Message" }, value: "Hello there" })).toMatchObject({ name: "Message", value: "Hello there" });
+    expect(await page("document.getElementById('message').textContent")).toBe("Hello there");
+    expect(await page("edits.length > 0")).toBe(true);
+    expect(await call("form_input", { target: { label: "Email" }, value: "ada@example.com" })).toMatchObject({ value: "ada@example.com" });
+  });
+
   it("updates a React-style controlled input when typing by ref", async () => {
     await open("/react");
     const t = await readPage();
