@@ -10,6 +10,7 @@ import {
   type BrowserName,
   type InputMode,
 } from "@hermes-browser-control/shared";
+import type { DevtoolsReader } from "./devtools.js";
 import type { InputController } from "./input.js";
 import type { PageReader } from "./page-reader.js";
 import type { PageScripts } from "./scripting.js";
@@ -21,6 +22,7 @@ export type Handler = (params: unknown) => unknown | Promise<unknown>;
 export type InputHandlers = Pick<InputController, "screenshot" | "click" | "mouseMove" | "drag" | "scroll" | "type" | "key">;
 export type ReaderHandlers = Pick<PageReader, "read" | "find" | "getText" | "formInput">;
 export type ScriptHandlers = Pick<PageScripts, "evaluate" | "dialog">;
+export type DevtoolsHandlers = Pick<DevtoolsReader, "console" | "network">;
 
 export interface HandlerContext {
   version: string;
@@ -37,6 +39,8 @@ export interface HandlerContext {
   input?: InputHandlers;
   reader?: ReaderHandlers;
   scripts?: ScriptHandlers;
+  /** read_console and read_network (Chrome only). */
+  devtools?: DevtoolsHandlers;
 }
 
 export function createHandlers(context: HandlerContext): Map<string, Handler> {
@@ -84,6 +88,11 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
   if (scripts) {
     handlers.set(Methods.Evaluate, (p) => scripts.evaluate(p));
     handlers.set(Methods.Dialog, (p) => scripts.dialog(p));
+  }
+  const devtools = context.devtools;
+  if (devtools) {
+    handlers.set(Methods.ReadConsole, (p) => devtools.console(p));
+    handlers.set(Methods.ReadNetwork, (p) => devtools.network(p));
   }
   return handlers;
 }

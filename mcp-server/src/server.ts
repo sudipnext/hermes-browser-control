@@ -33,7 +33,10 @@ Safety
 
 When stuck
 - After 2-3 failed attempts at the same step, stop and tell the user what you tried and what went wrong, instead of switching to js.
-- js is the last resort, for reading data no other tool exposes. Don't use it to click, type, fill forms or wait.`;
+- js is the last resort, for reading data no other tool exposes. Don't use it to click, type, fill forms or wait.
+
+Debugging a page
+- Use read_console (errors, logs) and read_network (failed or slow requests; bodyFor shows one response) instead of js or fetch scripts. Always pass a pattern, level, status or limit to keep the output small.`;
 
 /** An MCP server with every browser tool registered, talking through `bridge`. */
 export function createMcpServer(bridge: SocketBridge | BrowserRouter): McpServer {

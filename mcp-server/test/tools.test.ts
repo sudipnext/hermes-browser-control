@@ -102,6 +102,8 @@ describe("agent guidance", () => {
       /log in, solve a captcha, approve 2FA/,
       /After 2-3 failed attempts .* stop/s,
       /js is the last resort/,
+      /read_console .* read_network .* instead of js/s,
+      /pattern, level, status or limit/,
     ]) {
       expect(instructions).toMatch(rule);
     }
@@ -146,6 +148,8 @@ describe("MCP tools", () => {
         "form_input",
         "js",
         "dialog",
+        "read_console",
+        "read_network",
       ].sort(),
     );
     const navigate = tools.find((t) => t.name === "navigate")!;
@@ -514,5 +518,89 @@ describe("js and dialog tools", () => {
     host.send({ event: "dialog.closed", data: { tabId: 5 } });
     await new Promise((r) => setTimeout(r, 10));
     expect((await callTool("tabs_list")).content).toHaveLength(1);
+  });
+});
+
+describe("read_console and read_network", () => {
+  const capture = { tabId: 3, url: "https://app.test/", buffered: 9, dropped: 0, captureStartedAt: Date.UTC(2026, 0, 1, 8, 0, 0) };
+
+  it("forwards the filters and renders one line per message", async () => {
+    const { host, callTool } = await setup();
+    host.reply = (req) => ({
+      result: {
+        ...capture,
+        matched: 2,
+        entries: [
+          { at: Date.UTC(2026, 0, 1, 8, 0, 1, 250), level: "error", kind: "exception", text: "Uncaught TypeError: boom", source: "https://app.test/a.js:3" },
+          { at: Date.UTC(2026, 0, 1, 8, 0, 2), level: "warning", kind: "console", text: "careful" },
+        ],
+        echo: req.params,
+      },
+    });
+    const result = await callTool("read_console", { level: "warning", pattern: "boom|careful", limit: 5, clear: true, tabId: 3 });
+    expect(result.isError).toBeFalsy();
+    expect(host.received.at(-1)).toMatchObject({
+      method: "devtools.console",
+      params: { level: "warning", pattern: "boom|careful", limit: 5, clear: true, tabId: 3 },
+    });
+    expect(text(result)).toBe(
+      [
+        "Console of tab 3 (https://app.test/): showing 2 of 2 matching messages; 9 buffered since 08:00:00.000 UTC.",
+        "08:00:01.250 error [exception] Uncaught TypeError: boom  (https://app.test/a.js:3)",
+        "08:00:02.000 warning careful",
+      ].join("\n"),
+    );
+  });
+
+  it("renders requests compactly, with the capture note, and bodyFor as JSON", async () => {
+    const { host, callTool } = await setup();
+    host.reply = () => ({
+      result: {
+        ...capture,
+        matched: 2,
+        captureNote: "Network capture started late.",
+        cleared: true,
+        entries: [
+          { requestId: "77.1", at: Date.UTC(2026, 0, 1, 8, 0, 1), method: "POST", url: "https://app.test/api", state: "done", status: 500, type: "Fetch", durationMs: 42, size: 2048 },
+          { requestId: "77.2", at: Date.UTC(2026, 0, 1, 8, 0, 2), method: "GET", url: "https://x.test/", state: "failed", error: "net::ERR_FAILED", type: "Script" },
+        ],
+      },
+    });
+    const listed = text(await callTool("read_network", { status: "error", urlPattern: "api", method: "POST", resourceType: "fetch" }));
+    expect(host.received.at(-1)!.params).toEqual({ status: "error", urlPattern: "api", method: "POST", resourceType: "fetch" });
+    expect(listed.split("\n")).toEqual([
+      "Network of tab 3 (https://app.test/): showing 2 of 2 matching requests; 9 buffered since 08:00:00.000 UTC.",
+      "Note: Network capture started late.",
+      "The buffer was cleared after this read.",
+      "(requestId time method status type duration size url)",
+      "77.1 08:00:01.000 POST 500 Fetch 42ms 2.0KB https://app.test/api",
+      "77.2 08:00:02.000 GET FAILED(net::ERR_FAILED) Script - - https://x.test/",
+    ]);
+
+    host.reply = () => ({
+      result: { ...capture, matched: 1, entries: [], detail: { requestId: "77.1", method: "POST", responseBody: '{"error":"boom"}' } },
+    });
+    const detail = text(await callTool("read_network", { bodyFor: "77.1" }));
+    expect(detail).toContain('"responseBody": "{\\"error\\":\\"boom\\"}"');
+  });
+
+  it("explains that Firefox can't capture yet, as a read-only failure", async () => {
+    const { host, callTool } = await setup();
+    host.reply = () => ({
+      error: { code: "not_yet_supported_in_firefox", message: "read_console isn't available in Firefox yet: capturing console messages needs Chrome's DevTools protocol" },
+    });
+    const result = await callTool("read_console", {});
+    expect(result.isError).toBe(true);
+    expect(text(result)).toBe(
+      "read_console isn't available in Firefox yet: capturing console messages needs Chrome's DevTools protocol. " +
+        'Nothing changed in the browser. Next: Do this step another way, or pass browser: "chrome". [not_yet_supported_in_firefox]',
+    );
+  });
+
+  it("rejects bad arguments before they reach the extension", async () => {
+    const { host, callTool } = await setup();
+    expect((await callTool("read_console", { level: "fatal" })).isError).toBe(true);
+    expect((await callTool("read_network", { limit: 0 })).isError).toBe(true);
+    expect(host.received).toEqual([]);
   });
 });

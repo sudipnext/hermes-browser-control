@@ -305,7 +305,22 @@ function untrusted(message: string, hint?: ErrorHint): MethodError {
 
 export class DomDriver implements Driver {
   readonly browser = "firefox" as const;
-  readonly unsupported = new Map<string, MethodError>();
+  readonly unsupported = new Map<string, MethodError>(
+    (
+      [
+        [Methods.ReadConsole, "read_console", "console messages"],
+        [Methods.ReadNetwork, "read_network", "network requests"],
+      ] as const
+    ).map(([method, tool, what]) => [
+      method,
+      new MethodError(
+        ErrorCodes.NotYetSupportedInFirefox,
+        `${tool} isn't available in Firefox yet: capturing ${what} needs Chrome's DevTools protocol`,
+        undefined,
+        { next: 'Run this step in Chrome (browser: "chrome"), or check the page with get_text or read_page.' },
+      ),
+    ]),
+  );
   readonly input: InputHandlers;
   readonly reader: ReaderHandlers;
   readonly scripts: ScriptHandlers;

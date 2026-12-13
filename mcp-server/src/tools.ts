@@ -22,6 +22,15 @@ import {
   Methods,
   type DialogInfo,
   type GetTextResult,
+  type ReadConsoleResult,
+  type ReadNetworkResult,
+  type CaptureInfo,
+  CONSOLE_BUFFER_SIZE,
+  CONSOLE_LEVELS,
+  DEFAULT_LOG_LIMIT,
+  NETWORK_BODY_MAX_CHARS,
+  NETWORK_BUFFER_SIZE,
+  type ConsoleLevel,
   type PingResult,
   type ReadPageResult,
   type ScreenshotResult,
@@ -325,6 +334,116 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
   registerInputTools(server, bridge);
   registerPageTools(server, bridge);
   registerScriptTools(server, bridge, dialogs);
+  registerDevtoolsTools(server, bridge);
+}
+
+const clockTime = (ms: number) => new Date(ms).toISOString().slice(11, 23);
+
+function bytes(n: number | undefined): string {
+  if (n === undefined) return "-";
+  if (n < 1024) return `${n}B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)}KB`;
+  return `${(n / 1024 / 1024).toFixed(1)}MB`;
+}
+
+/** The header line (and notes) of a read_console or read_network result. */
+function captureHeader(what: string, unit: string, r: CaptureInfo, shown: number): string {
+  const lines = [
+    `${what} of tab ${r.tabId} (${r.url}): showing ${shown} of ${r.matched} matching ${unit}; ${r.buffered} buffered ` +
+      `since ${clockTime(r.captureStartedAt)} UTC.`,
+  ];
+  if (r.captureNote) lines.push(`Note: ${r.captureNote}`);
+  if (r.cleared) lines.push("The buffer was cleared after this read.");
+  return lines.join("\n");
+}
+
+export function formatConsole(r: ReadConsoleResult): string {
+  const lines = r.entries.map((e) => {
+    const kind = e.kind === "console" ? "" : ` [${e.kind}]`;
+    return `${clockTime(e.at)} ${e.level}${kind} ${e.text}${e.source ? `  (${e.source})` : ""}`;
+  });
+  return [captureHeader("Console", "messages", r, r.entries.length), ...lines].join("\n");
+}
+
+export function formatNetwork(r: ReadNetworkResult): string {
+  if (r.detail) {
+    return `${captureHeader("Network", "requests", r, 1)}\n${JSON.stringify(r.detail, null, 2)}`;
+  }
+  const lines = r.entries.map((e) => {
+    const status = e.state === "failed" ? `FAILED(${e.error ?? "?"})` : e.state === "pending" ? "pending" : String(e.status ?? "-");
+    const duration = e.durationMs !== undefined ? `${e.durationMs}ms` : "-";
+    const redirect = e.redirectedTo ? ` -> ${e.redirectedTo}` : "";
+    return `${e.requestId} ${clockTime(e.at)} ${e.method} ${status} ${e.type ?? "-"} ${duration} ${bytes(e.size)} ${e.url}${redirect}`;
+  });
+  const legend = r.entries.length > 0 ? ["(requestId time method status type duration size url)"] : [];
+  return [captureHeader("Network", "requests", r, r.entries.length), ...legend, ...lines].join("\n");
+}
+
+function registerDevtoolsTools(server: McpServer, bridge: BrowserRouter): void {
+  const limit = (max: number) =>
+    z.number().int().min(1).max(max).optional().describe(`Return at most this many, newest (default ${DEFAULT_LOG_LIMIT})`);
+  const clear = z.boolean().optional().describe("Empty the buffer after reading, so the next call shows only new entries");
+
+  server.registerTool(
+    "read_console",
+    {
+      description:
+        "Read a Hermes tab's console: console.* messages, uncaught exceptions and browser messages (failed loads, " +
+        "violations), oldest first, each with time, level, text (cut at 1000 chars) and source url:line. Use it " +
+        "instead of js to debug a page. Always narrow it: level \"error\" or \"warning\" (minimum level), pattern " +
+        `(regex on text and source), limit (default ${DEFAULT_LOG_LIMIT}, newest). clear empties the buffer so the ` +
+        "next read shows only what happened since. Keeps the last 1000 messages per tab; cleared when the tab goes " +
+        "to another site. Chrome only.",
+      inputSchema: {
+        pattern: z.string().optional().describe("Case-insensitive regular expression on the message text and source"),
+        level: z
+          .enum(CONSOLE_LEVELS as unknown as [ConsoleLevel, ...ConsoleLevel[]])
+          .optional()
+          .describe("Minimum level: error > warning > info = log > debug (default: all)"),
+        limit: limit(CONSOLE_BUFFER_SIZE),
+        clear,
+        tabId: pageTabId,
+      },
+    },
+    async (args): Promise<CallToolResult> => {
+      try {
+        return text(formatConsole(await bridge.request<ReadConsoleResult>(Methods.ReadConsole, args)));
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "read_network",
+    {
+      description:
+        "List a Hermes tab's network requests: requestId, method, url, status, resource type, duration, size, " +
+        "oldest first. Use it instead of js or fetch scripts to see what a page loaded or why it failed. Narrow it " +
+        'with urlPattern (regex), method, status ("500", "4xx", "error" = 4xx/5xx/failed, "failed" = no response), ' +
+        `resourceType ("fetch", "xhr", "document"...) and limit (default ${DEFAULT_LOG_LIMIT}). bodyFor: a requestId ` +
+        `to get that request's headers and bodies (text up to ${NETWORK_BODY_MAX_CHARS / 1000} KB; binary omitted). ` +
+        "Credentials and tokens are redacted. Capture starts when Hermes first touches the tab: reload to see a " +
+        `page's load. Keeps the last ${NETWORK_BUFFER_SIZE} requests. Chrome only.`,
+      inputSchema: {
+        urlPattern: z.string().optional().describe("Case-insensitive regular expression on the URL"),
+        method: z.string().optional().describe('HTTP method, e.g. "POST"'),
+        status: z.string().optional().describe('"404", "4xx", "5xx", "error" (4xx, 5xx or failed) or "failed"'),
+        resourceType: z.string().optional().describe('e.g. "fetch", "xhr", "document", "script", "image"'),
+        limit: limit(NETWORK_BUFFER_SIZE),
+        clear,
+        bodyFor: z.string().optional().describe("requestId from an earlier read_network: return its headers and bodies"),
+        tabId: pageTabId,
+      },
+    },
+    async (args): Promise<CallToolResult> => {
+      try {
+        return text(formatNetwork(await bridge.request<ReadNetworkResult>(Methods.ReadNetwork, args)));
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
 }
 
 function registerScriptTools(server: McpServer, bridge: BrowserRouter, dialogs: DialogTracker): void {

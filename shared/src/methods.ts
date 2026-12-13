@@ -25,6 +25,8 @@ export const Methods = {
   FormInput: "page.formInput",
   Evaluate: "page.evaluate",
   Dialog: "page.dialog",
+  ReadConsole: "devtools.console",
+  ReadNetwork: "devtools.network",
 } as const;
 
 export interface TabInfo {
@@ -354,6 +356,124 @@ export interface InterruptedByDialogResult {
   tabId: number;
   dialog: DialogInfo;
   note: string;
+}
+
+// --- Console and network capture (read_console, read_network) ------------------
+//
+// Chrome only (CDP). Capture starts when Hermes first attaches to a tab and
+// is kept in per-tab ring buffers, cleared when the tab goes to another origin.
+
+export type ConsoleLevel = "error" | "warning" | "info" | "log" | "debug";
+export const CONSOLE_LEVELS: readonly ConsoleLevel[] = ["error", "warning", "info", "log", "debug"];
+
+export const CONSOLE_BUFFER_SIZE = 1_000;
+export const NETWORK_BUFFER_SIZE = 500;
+export const DEFAULT_LOG_LIMIT = 50;
+/** A console message's text is cut at this many characters. */
+export const CONSOLE_TEXT_MAX_CHARS = 1_000;
+/** A text body (bodyFor) is cut at this many characters. */
+export const NETWORK_BODY_MAX_CHARS = 20_000;
+
+export interface ReadConsoleParams {
+  tabId?: number;
+  /** Case-insensitive regular expression matched against the text and source. */
+  pattern?: string;
+  /** Minimum level: error > warning > info = log > debug. */
+  level?: ConsoleLevel;
+  /** The newest this many matches (default 50). */
+  limit?: number;
+  /** Empty the buffer after reading, so the next call shows only new messages. */
+  clear?: boolean;
+}
+
+export interface ConsoleEntry {
+  /** ms since the epoch. */
+  at: number;
+  level: ConsoleLevel;
+  /** console.* call, uncaught exception, or a message from the browser (failed loads, violations). */
+  kind: "console" | "exception" | "browser";
+  text: string;
+  /** url:line where it was logged or thrown, when known. */
+  source?: string;
+}
+
+/** What the buffers hold and since when; shared by both results. */
+export interface CaptureInfo {
+  tabId: number;
+  url: string;
+  /** Matches before the limit. */
+  matched: number;
+  /** Entries in the buffer. */
+  buffered: number;
+  /** Entries pushed out of the full buffer since capture started or the last clear. */
+  dropped: number;
+  /** When capture started for this page (ms since the epoch). */
+  captureStartedAt: number;
+  /** Set when the capture misses part of the page's life (it started after the page loaded). */
+  captureNote?: string;
+  /** The buffer was emptied after this read. */
+  cleared?: boolean;
+}
+
+export interface ReadConsoleResult extends CaptureInfo {
+  /** Oldest first. */
+  entries: ConsoleEntry[];
+}
+
+export interface ReadNetworkParams {
+  tabId?: number;
+  /** Case-insensitive regular expression matched against the URL. */
+  urlPattern?: string;
+  /** HTTP method, e.g. "POST". */
+  method?: string;
+  /** "404", "4xx", "error" (4xx, 5xx or failed) or "failed" (no response). */
+  status?: string;
+  /** CDP resource type, e.g. "fetch", "xhr", "document", "script". */
+  resourceType?: string;
+  limit?: number;
+  clear?: boolean;
+  /** A requestId from an earlier result: return that request with headers and bodies. */
+  bodyFor?: string;
+}
+
+export interface NetworkEntry {
+  requestId: string;
+  /** Start, ms since the epoch. */
+  at: number;
+  method: string;
+  /** With obvious secrets in the query (tokens, keys) redacted. */
+  url: string;
+  state: "pending" | "done" | "failed";
+  status?: number;
+  statusText?: string;
+  type?: string;
+  mimeType?: string;
+  durationMs?: number;
+  /** Bytes received over the network (0 for cache hits). */
+  size?: number;
+  /** Why it failed (net::ERR_..., blocked, canceled). */
+  error?: string;
+  /** It was redirected to the next entry with the same requestId. */
+  redirectedTo?: string;
+}
+
+export interface NetworkDetail extends NetworkEntry {
+  /** Authorization, Cookie and similar headers redacted. */
+  requestHeaders: Record<string, string>;
+  responseHeaders?: Record<string, string>;
+  /** The request body (POST data), with obvious secrets redacted, cut at NETWORK_BODY_MAX_CHARS. */
+  requestBody?: string;
+  /** Text response body, cut at NETWORK_BODY_MAX_CHARS. */
+  responseBody?: string;
+  /** Why responseBody is missing or cut (binary, not finished, evicted). */
+  bodyNote?: string;
+}
+
+export interface ReadNetworkResult extends CaptureInfo {
+  /** Oldest first. */
+  entries: NetworkEntry[];
+  /** Set with bodyFor (entries is then empty). */
+  detail?: NetworkDetail;
 }
 
 /** Extension -> MCP server events (Event.event). */

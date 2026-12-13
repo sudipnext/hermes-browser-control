@@ -49,6 +49,10 @@ export interface DebuggerSessionsOptions {
   pageEvents?: boolean;
   /** A dialog opened (info) or closed (null) in a tab. */
   onDialog?: (tabId: number, info: DialogInfo | null) => void;
+  /** Every CDP event from an attached tab (console and network capture). */
+  onCdpEvent?: (tabId: number, method: string, params: unknown) => void;
+  /** More commands to send after attaching, e.g. Network.enable; like Page.enable, not waited for long. */
+  enableCommands?: Array<{ method: string; params?: object }>;
   /** Whether the tab is loading (chrome.tabs status); ready() only stops a navigation when it is. */
   isLoading?: (tabId: number) => Promise<boolean>;
   /** How long ready() waits for the page before stopping a pending navigation. Default 8 s. */
@@ -152,6 +156,7 @@ export class DebuggerSessions {
     } else if (method === "Page.javascriptDialogClosed") {
       this.clearDialog(tabId);
     }
+    this.options.onCdpEvent?.(tabId, method, params);
   };
 
   constructor(
@@ -240,12 +245,18 @@ export class DebuggerSessions {
   }
 
   private async enablePageEvents(tabId: number): Promise<void> {
-    if (!this.options.pageEvents) return;
-    const enable = this.api.sendCommand({ tabId }, "Page.enable").catch((err) => {
-      this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
-    });
-    // Page.enable is renderer-side, so it waits for a pending navigation to
-    // commit; don't hold the attach for it (it takes effect when it lands).
+    const commands = [...(this.options.pageEvents ? [{ method: "Page.enable" }] : []), ...(this.options.enableCommands ?? [])];
+    if (commands.length === 0) return;
+    const enable = Promise.all(
+      commands.map(({ method, params }) =>
+        this.api.sendCommand({ tabId }, method, params).catch((err) => {
+          this.options.log?.(`${method} failed; its events won't arrive`, tabId, err);
+        }),
+      ),
+    );
+    // Page.enable and Network.enable are renderer-side, so they wait for a
+    // pending navigation to commit; don't hold the attach for them (they take
+    // effect when they land).
     await settlesWithin(enable, PAGE_ENABLE_WAIT_MS);
   }
 
