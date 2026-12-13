@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   boxCandidates,
   buildSnapshot,
+  labelCandidates,
   findNodes,
   renderSnapshot,
   type AXNode,
@@ -303,5 +304,21 @@ describe("findNodes", () => {
     const found = findNodes(snap(), { role: "button", limit: 1 });
     expect(found.matches).toHaveLength(1);
     expect(found.total).toBe(3);
+  });
+});
+
+describe("labelCandidates", () => {
+  it("lists measured controls in view with their boxes and containers, not landmarks, offscreen or unmeasured ones", () => {
+    // Go (backend 1000 + id) is measured on screen; Far is measured off screen; the rest aren't measured.
+    const frame = input();
+    const snap = buildSnapshot(frame, { boxes, viewport });
+    const go = [...snap.refs].find(([, t]) => t.name === "Go")!;
+    const measured = new Map(boxes).set(go[1].backendNodeId, { x: 40, y: 300, width: 60, height: 24 });
+    const withGo = buildSnapshot(frame, { boxes: measured, viewport });
+    const candidates = labelCandidates(withGo);
+    expect(candidates).toEqual([
+      { ref: go[0], role: "button", name: "Go", container: expect.any(String), box: { x: 40, y: 300, width: 60, height: 24 } },
+    ]);
+    expect(candidates[0]!.container).toContain("Signup");
   });
 });

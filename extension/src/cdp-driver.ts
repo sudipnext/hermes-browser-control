@@ -48,6 +48,7 @@ export class CdpDriver implements Driver {
       notifyPointer: (tabId, message) => overlay.pointer(tabId, message),
       hideOverlay: (tabId) => overlay.hide(tabId),
       passOverlay: (tabId) => overlay.passthrough(tabId),
+      labelSource: (tabId) => this.reader.labelSource(tabId),
       tabView: async (tabId) => {
         const { active, windowId } = await api.tabs.get(tabId);
         const window = windowId === undefined ? undefined : await api.windows?.get(windowId).catch(() => undefined);

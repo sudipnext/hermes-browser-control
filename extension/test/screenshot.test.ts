@@ -1,4 +1,10 @@
-import { ERROR_GUIDE, ErrorCodes, MAX_SCREENSHOT_PIXELS, MethodError } from "@hermes-browser-control/shared";
+import {
+  ERROR_GUIDE,
+  ErrorCodes,
+  MAX_SCREENSHOT_PIXELS,
+  MethodError,
+  type LabelCandidate,
+} from "@hermes-browser-control/shared";
 import { describe, expect, it } from "vitest";
 import type { DebuggerSessions } from "../src/debugger.js";
 import { InputController } from "../src/input.js";
@@ -46,6 +52,8 @@ interface Setup {
   drawKickMs?: number;
   /** Whether attaching brought up the debugging banner, and how long ago (ms). */
   banner?: { shown: boolean; attachedFor: number };
+  /** Elements for labeled screenshots (CSS px); undefined: no label source. */
+  labelCandidates?: LabelCandidate[];
 }
 
 function setup(s: Setup = {}) {
@@ -54,6 +62,7 @@ function setup(s: Setup = {}) {
   const captured = s.captured ?? { width: (css.width + 15) * dpr, height: css.height * dpr };
   const sent: { method: string; params?: Record<string, unknown> }[] = [];
   const jobs: ImageJob[] = [];
+  const issued: string[] = [];
   let captureCount = 0;
   const sessions = {
     ensureAttached: async () => {},
@@ -93,11 +102,14 @@ function setup(s: Setup = {}) {
       jobs.push(job);
       return `out-${job.width}x${job.height}`;
     },
+    ...(s.labelCandidates
+      ? { labelSource: async () => ({ candidates: s.labelCandidates!, issue: (refs: string[]) => issued.push(...refs) }) }
+      : {}),
   });
   const captures = () => sent.filter((c) => c.method === "Page.captureScreenshot");
   const draws = () => captures().filter((c) => c.params?.quality === 1);
   const emulation = () => sent.filter((c) => c.method.startsWith("Emulation."));
-  return { input, sent, jobs, captures, draws, emulation };
+  return { input, sent, jobs, issued, captures, draws, emulation };
 }
 
 // 1000x700 CSS at DPR 2 = 2000x1400 device px = 2.8 MP; scaled by
@@ -354,6 +366,59 @@ describe("InputController.screenshot", () => {
       started = Date.now();
       await noBanner.input.screenshot({});
       expect(Date.now() - started).toBeLessThan(80);
+    });
+  });
+
+  describe("labels", () => {
+    const save: LabelCandidate = { ref: "e41", role: "button", name: "Save", container: "Billing", box: { x: 100, y: 50, width: 200, height: 40 } };
+    const below: LabelCandidate = { ref: "e7", role: "link", name: "Below", box: { x: 10, y: 900, width: 50, height: 20 } };
+
+    it("maps element boxes through the screenshot's scale at devicePixelRatio 2 and draws them on the image", async () => {
+      const t = setup({ labelCandidates: [save, below] });
+      const shot = await t.input.screenshot({ labels: true });
+      // 1.282 image px per CSS px: (100, 50, 200, 40) -> edges 128.2, 64.1, 384.6, 115.4.
+      const box = { x: 128, y: 64, width: 257, height: 51 };
+      expect(shot.labels).toEqual([{ label: 1, ref: "e41", role: "button", name: "Save", container: "Billing", box }]);
+      expect(shot.labelsOmitted).toBe(0);
+      expect(t.jobs).toHaveLength(1);
+      expect(t.jobs[0]).toMatchObject({ ...FULL, labels: [{ label: 1, ref: "e41", box, color: expect.any(String) }] });
+      // The refs on the image count as shown to the agent.
+      expect(t.issued).toEqual(["e41"]);
+    });
+
+    it("draws labels even when the capture needs no scaling (devicePixelRatio 1)", async () => {
+      const t = setup({ css: { width: 800, height: 600 }, dpr: 1, captured: { width: 800, height: 600 }, labelCandidates: [save] });
+      const shot = await t.input.screenshot({ format: "png", labels: true });
+      expect(shot.scale).toBe(1);
+      expect(t.jobs).toHaveLength(1);
+      expect(t.jobs[0]).toMatchObject({ width: 800, height: 600, crop: { x: 0, y: 0, width: 800, height: 600 } });
+      expect(t.jobs[0]!.labels![0]!.box).toEqual(save.box);
+      expect(shot.data).toBe("out-800x600");
+    });
+
+    it("maps boxes relative to a region and its zoom", async () => {
+      const t = setup({ css: { width: 800, height: 600 }, dpr: 2, labelCandidates: [save] });
+      const full = await t.input.screenshot({});
+      // The region (full-screenshot px) covers CSS (50, 25)-(450, 225), rendered at device resolution (2x).
+      const region = { x: 50 * full.scale, y: 25 * full.scale, width: 400 * full.scale, height: 200 * full.scale };
+      const shot = await t.input.screenshot({ region, labels: true });
+      expect(shot.scale).toBeCloseTo(2, 2);
+      expect(shot.labels![0]!.box).toEqual({ x: 100, y: 50, width: 400, height: 80 });
+    });
+
+    it("leaves labels out unless asked", async () => {
+      const t = setup({ labelCandidates: [save] });
+      const shot = await t.input.screenshot({});
+      expect(shot).not.toHaveProperty("labels");
+      expect(t.jobs[0]).not.toHaveProperty("labels");
+      expect(t.issued).toEqual([]);
+    });
+
+    it("rejects labels that aren't a boolean, and labels without a label source", async () => {
+      await expect(setup({ labelCandidates: [] }).input.screenshot({ labels: "yes" })).rejects.toMatchObject({
+        code: ErrorCodes.InvalidParams,
+      });
+      await expect(setup().input.screenshot({ labels: true })).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
     });
   });
 });

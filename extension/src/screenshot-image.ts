@@ -1,8 +1,10 @@
 // Crops and scales a screenshot in the service worker. Chrome captures the
 // viewport at device pixels with no clip (a CDP clip resizes the page's view
 // while it captures); the downscale and region crop happen here instead.
-// Firefox's captureVisibleTab scales and crops by itself and doesn't use this.
-import type { ImageFormat } from "@hermes-browser-control/shared";
+// Firefox's captureVisibleTab scales and crops by itself and uses this only
+// to draw a labeled screenshot's boxes.
+import type { ImageFormat, PlacedLabel } from "@hermes-browser-control/shared";
+import { drawLabels } from "./label-draw.js";
 
 export interface ImageJob {
   /** Base64 PNG or JPEG as Chrome captured it. */
@@ -15,6 +17,8 @@ export interface ImageJob {
   format: ImageFormat;
   /** JPEG quality, 1-100 (ignored for PNG). */
   quality: number;
+  /** Labeled screenshots: boxes and badges to draw over the output, in output pixels. */
+  labels?: PlacedLabel[];
 }
 
 /** Returns the base64 output image. */
@@ -30,6 +34,7 @@ export const processImage: ImageProcessor = async (job) => {
     ctx.imageSmoothingQuality = "high";
     const { x, y, width, height } = job.crop;
     ctx.drawImage(bitmap, x, y, width, height, 0, 0, job.width, job.height);
+    if (job.labels?.length) drawLabels(ctx, job.labels);
     const blob = await canvas.convertToBlob({ type: `image/${job.format}`, quality: job.quality / 100 });
     return bytesToBase64(new Uint8Array(await blob.arrayBuffer()));
   } finally {

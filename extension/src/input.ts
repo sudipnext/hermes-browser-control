@@ -10,6 +10,8 @@ import {
   comboToKeyEvents,
   imageScale,
   imageSize,
+  layoutLabels,
+  screenshotLabels,
   parseKeySequence,
   parseModifiers,
   planScreenshot,
@@ -23,6 +25,9 @@ import {
   type ImageFormat,
   type InputResult,
   type KeyParams,
+  type LabelCandidate,
+  type ImageMapping,
+  type PlacedLabel,
   type MouseButton,
   type PointParams,
   type PointerAction,
@@ -51,6 +56,12 @@ export interface RefResolver {
     ref: unknown,
     options?: { scroll?: boolean },
   ): Promise<{ x: number; y: number; reResolved?: string }>;
+}
+
+/** The elements a labeled screenshot may number, and how to mark the numbered refs as shown to the agent. */
+export interface LabelSource {
+  candidates: LabelCandidate[];
+  issue(refs: string[]): void;
 }
 
 export interface TabView {
@@ -97,6 +108,8 @@ export interface InputControllerOptions {
   tabView?: (tabId: number) => Promise<TabView>;
   /** Crops, scales and encodes the captured image (default: OffscreenCanvas). */
   processImage?: ImageProcessor;
+  /** Interactive elements in view with their refs (read_page's), for labeled screenshots. */
+  labelSource?: (tabId: number) => Promise<LabelSource>;
 }
 
 interface LayoutMetrics {
@@ -185,6 +198,11 @@ export function outsideViewport(ref: string, box: { width: number; height: numbe
         : "Scroll it into view with scroll, or call read_page again for a ref that is on screen.",
     },
   );
+}
+
+/** Output size in image px of a CSS rectangle at `scale` image px per CSS px. */
+function outputSize(css: Rect, scale: number): { width: number; height: number } {
+  return { width: Math.max(1, Math.round(css.width * scale)), height: Math.max(1, Math.round(css.height * scale)) };
 }
 
 /** The error for a capture that never completed: Chrome isn't drawing the tab. */
@@ -398,6 +416,7 @@ export class InputController {
     dpr: number,
     css: Rect,
     scale: number,
+    labels?: PlacedLabel[],
   ): Promise<{ data: string; width: number; height: number }> {
     const restore = (await this.options.hideOverlay?.(tabId).catch(() => undefined)) ?? (() => {});
     let image: string;
@@ -417,12 +436,12 @@ export class InputController {
     if (crop.width <= 0 || crop.height <= 0) {
       throw new MethodError(ErrorCodes.Internal, `Chrome's ${size.width}x${size.height} screenshot doesn't cover the viewport`);
     }
-    const width = Math.max(1, Math.round(css.width * scale));
-    const height = Math.max(1, Math.round(css.height * scale));
+    const { width, height } = outputSize(css, scale);
     const whole = crop.width === size.width && crop.height === size.height;
-    // Captured in the requested format already: send it as is when it needs no crop or scaling.
-    if (whole && width === size.width && height === size.height) return { data: image, width, height };
-    const data = await (this.options.processImage ?? processImage)({ image, crop, width, height, format, quality });
+    // Captured in the requested format already: send it as is when it needs no crop, scaling or labels.
+    if (whole && width === size.width && height === size.height && !labels?.length) return { data: image, width, height };
+    const job = { image, crop, width, height, format, quality, ...(labels?.length ? { labels } : {}) };
+    const data = await (this.options.processImage ?? processImage)(job);
     return { data, width, height };
   }
 
@@ -442,18 +461,15 @@ export class InputController {
     const hidden = pageHidden || view.active === false || view.windowState === "minimized";
     const dpr = measured.devicePixelRatio;
 
+    if (p.labels !== undefined && typeof p.labels !== "boolean") throw invalid("labels must be true or false");
+
     if (p.region === undefined) {
       const cssWidth = measured.cssWidth;
       const cssHeight = measured.cssHeight;
-      const shot = await this.capture(
-        tabId,
-        format,
-        quality,
-        hidden,
-        dpr,
-        { x: 0, y: 0, width: cssWidth, height: cssHeight },
-        dpr * measured.downscale,
-      );
+      const css = { x: 0, y: 0, width: cssWidth, height: cssHeight };
+      const scale = dpr * measured.downscale;
+      const labeled = p.labels ? await this.labels(tabId, css, scale) : undefined;
+      const shot = await this.capture(tabId, format, quality, hidden, dpr, css, scale, labeled?.placed);
       // Map with the size actually produced, so rounding can't skew clicks.
       const geometry: ScreenGeometry = {
         ...measured,
@@ -469,6 +485,7 @@ export class InputController {
         scale: round4(imageScale(geometry)),
         viewport: { width: cssWidth, height: cssHeight },
         devicePixelRatio: dpr,
+        ...labeled?.result,
       };
     }
 
@@ -484,7 +501,8 @@ export class InputController {
       throw invalid(`region lies outside the screenshot (${width}x${height})`);
     }
     const scale = regionScale(css.width, css.height, dpr, this.maxSide, this.maxPixels);
-    const shot = await this.capture(tabId, format, quality, hidden, dpr, css, scale);
+    const labeled = p.labels ? await this.labels(tabId, css, scale) : undefined;
+    const shot = await this.capture(tabId, format, quality, hidden, dpr, css, scale, labeled?.placed);
     return {
       tabId,
       data: shot.data,
@@ -495,7 +513,27 @@ export class InputController {
       viewport: { width: base.cssWidth, height: base.cssHeight },
       devicePixelRatio: dpr,
       region,
+      ...labeled?.result,
     };
+  }
+
+  /**
+   * Number the interactive elements that will be on an image of the CSS
+   * rectangle `css` at `scale` image px per CSS px. Measured before the
+   * capture; the boxes are drawn onto the image afterwards, never in the page.
+   */
+  private async labels(
+    tabId: number,
+    css: Rect,
+    scale: number,
+  ): Promise<{ placed: PlacedLabel[]; result: Pick<ScreenshotResult, "labels" | "labelsOmitted"> }> {
+    if (!this.options.labelSource) throw invalid("labeled screenshots are not available here; use read_page or find for refs");
+    const source = await this.options.labelSource(tabId);
+    const { width, height } = outputSize(css, scale);
+    const mapping: ImageMapping = { originX: css.x, originY: css.y, scale, width, height };
+    const { labels, omitted } = layoutLabels(source.candidates, mapping);
+    source.issue(labels.map((l) => l.ref));
+    return { placed: labels, result: { labels: screenshotLabels(labels), labelsOmitted: omitted } };
   }
 
   /** Map the agent's screenshot point to CSS pixels, rejecting points off the screenshot. */

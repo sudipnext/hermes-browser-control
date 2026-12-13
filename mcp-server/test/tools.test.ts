@@ -374,6 +374,38 @@ describe("MCP tools", () => {
     });
   });
 
+  it("lists a labeled screenshot's elements in a text block after the geometry", async () => {
+    const { host, callTool } = await setup();
+    const box = { x: 1, y: 2, width: 3, height: 4 };
+    host.reply = () => ({
+      result: {
+        tabId: 4,
+        data: "QUJD",
+        format: "jpeg",
+        width: 800,
+        height: 600,
+        scale: 1,
+        viewport: { width: 800, height: 600 },
+        devicePixelRatio: 1,
+        labels: [
+          { label: 1, ref: "e3", role: "textbox", name: "Email", box },
+          { label: 2, ref: "e41", role: "button", name: "Save", container: "Billing", box },
+        ],
+        labelsOmitted: 0,
+      },
+    });
+    const result = await callTool("screenshot", { labels: true });
+    expect(host.received[0]).toMatchObject({ method: "page.screenshot", params: { labels: true } });
+    expect(result.content).toHaveLength(3);
+    const meta = JSON.parse(text({ ...result, content: [result.content[1]!] }));
+    expect(meta).not.toHaveProperty("labels");
+    expect(text({ ...result, content: [result.content[2]!] }).split("\n")).toEqual([
+      expect.stringMatching(/^Labels \(2\)\. Act by ref/),
+      '[1] ref=e3 textbox "Email"',
+      '[2] ref=e41 button "Save" (container: Billing)',
+    ]);
+  });
+
   it("forwards input tools to their extension methods", async () => {
     const { host, callTool } = await setup();
     host.reply = (req) => ({ result: { method: req.method } });

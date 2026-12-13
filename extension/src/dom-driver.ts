@@ -66,9 +66,12 @@ import {
   type ScreenshotParams,
   type ScreenshotResult,
   type ErrorHint,
+  type Rect,
+  layoutLabels,
+  screenshotLabels,
 } from "@hermes-browser-control/shared";
 import { clickActions, dragActions, keyActions, moveActions, scrollActions, typeActions } from "./bidi-actions.js";
-import { buildSnapshot, findNodes, type Box, type FrameInput, type Snapshot } from "./ax-tree.js";
+import { buildSnapshot, findNodes, labelCandidates, type Box, type FrameInput, type Snapshot } from "./ax-tree.js";
 import {
   checkRefFormat,
   findOptions,
@@ -85,6 +88,7 @@ import { DIALOG_EVENT, type AgentFailure, type DialogRecord, type DomFrame, type
 import type { Driver, DriverContext } from "./driver.js";
 import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import { imageDimensions } from "./image-size.js";
+import { processImage as defaultProcessImage, type ImageProcessor } from "./screenshot-image.js";
 import { outsideViewport, reResolvedOf, sensitiveFieldError, type TabResolver } from "./input.js";
 import { getTextLimit, getTextResult, readPageText } from "./page-reader.js";
 import { evaluateResult, parseEvaluateParams, scriptThrew } from "./scripting.js";
@@ -326,6 +330,8 @@ export class DomDriver implements Driver {
     private readonly api: DomDriverApi,
     private readonly ctx: DriverContext,
     private readonly maxSide = MAX_SCREENSHOT_SIDE,
+    /** Draws a labeled screenshot's boxes (default: OffscreenCanvas). */
+    private readonly processImage: ImageProcessor = defaultProcessImage,
   ) {
     this.tabs = ctx.tabs;
     this.trusted = new TrustedInput({
@@ -547,9 +553,12 @@ export class DomDriver implements Driver {
     const dpr = vp.dpr;
     const plan = planScreenshot(vp.width, vp.height, dpr, this.maxSide);
     const { width: _w, height: _h, ...measured } = plan;
+    if (p.labels !== undefined && typeof p.labels !== "boolean") throw invalid("labels must be true or false");
+    // Measured before the capture; drawn onto the image after it, never in the page.
+    const candidates = p.labels ? await this.snapshot(tabId) : undefined;
 
     if (p.region === undefined) {
-      const shot = await this.capture(
+      const captured = await this.capture(
         tabId,
         windowId,
         format,
@@ -557,6 +566,8 @@ export class DomDriver implements Driver {
         { x: vp.pageX, y: vp.pageY, width: measured.cssWidth, height: measured.cssHeight },
         dpr * measured.downscale,
       );
+      const css = { x: 0, y: 0, width: measured.cssWidth, height: measured.cssHeight };
+      const { shot, labeled } = await this.label(captured, candidates, css, format, quality);
       const geometry: ScreenGeometry = { ...measured, downscale: shot.width / (measured.cssWidth * dpr) };
       this.geometry.set(tabId, geometry);
       return {
@@ -568,6 +579,7 @@ export class DomDriver implements Driver {
         scale: round4(imageScale(geometry)),
         viewport: { width: measured.cssWidth, height: measured.cssHeight },
         devicePixelRatio: dpr,
+        ...labeled,
       };
     }
 
@@ -582,7 +594,7 @@ export class DomDriver implements Driver {
       throw invalid(`region lies outside the screenshot (${width}x${height})`);
     }
     const scale = regionScale(css.width, css.height, dpr, this.maxSide);
-    const shot = await this.capture(
+    const captured = await this.capture(
       tabId,
       windowId,
       format,
@@ -590,6 +602,7 @@ export class DomDriver implements Driver {
       { x: vp.pageX + css.x, y: vp.pageY + css.y, width: css.width, height: css.height },
       scale,
     );
+    const { shot, labeled } = await this.label(captured, candidates, css, format, quality);
     return {
       tabId,
       data: shot.data,
@@ -600,7 +613,31 @@ export class DomDriver implements Driver {
       viewport: { width: base.cssWidth, height: base.cssHeight },
       devicePixelRatio: dpr,
       region,
+      ...labeled,
     };
+  }
+
+  /**
+   * For labels: true, number the snapshot's interactive elements in view of
+   * the image of `css` (viewport CSS px) and draw them onto it.
+   */
+  private async label(
+    shot: { data: string; width: number; height: number },
+    taken: { snapshot: Snapshot; registry: RefRegistry } | undefined,
+    css: Rect,
+    format: ImageFormat,
+    quality: number,
+  ): Promise<{ shot: { data: string; width: number; height: number }; labeled?: Pick<ScreenshotResult, "labels" | "labelsOmitted"> }> {
+    if (!taken) return { shot };
+    const mapping = { originX: css.x, originY: css.y, scale: shot.width / css.width, width: shot.width, height: shot.height };
+    const { labels, omitted } = layoutLabels(labelCandidates(taken.snapshot), mapping);
+    taken.registry.markIssued(labels.map((l) => l.ref));
+    const labeled = { labels: screenshotLabels(labels), labelsOmitted: omitted };
+    if (labels.length === 0) return { shot, labeled };
+    const { width, height } = shot;
+    const crop = { x: 0, y: 0, width, height };
+    const data = await this.processImage({ image: shot.data, crop, width, height, format, quality, labels });
+    return { shot: { data, width, height }, labeled };
   }
 
   // --- The page agent -------------------------------------------------------------
