@@ -24,6 +24,9 @@ const LABELS: Record<string, string> = {
   [Methods.Batch]: "Running several steps",
   [Methods.ReadConsole]: "Reading the console",
   [Methods.ReadNetwork]: "Reading network requests",
+  [Methods.TabsFinish]: "Finishing up",
+  [Methods.UserRequest]: "Waiting for you",
+  [Methods.UserWait]: "Waiting for you",
 };
 
 /** A short present-tense label, or null for methods the user needn't see. */

@@ -97,14 +97,20 @@ export class CdpDriver implements Driver {
       },
       isLoading: async (tabId) => (await api.tabs.get(tabId)).status === "loading",
       onEnded: (tabId) => {
-        overlay.remove(tabId);
+        if (!ctx.keepsOverlay?.(tabId)) overlay.remove(tabId);
         this.activity.forget(tabId);
         this.capture.forget(tabId);
         this.devtools.forget(tabId);
       },
       onDetached: (tabId, reason) => {
         this.forgetState(tabId);
-        if (reason === "canceled_by_user") log(`debugging of tab ${tabId} canceled by the user`);
+        if (reason !== "canceled_by_user") return;
+        log(`debugging of tab ${tabId} canceled by the user`);
+        // Reported as user_took_over until the user presses Resume, instead of debugger_canceled once.
+        if (ctx.userTookOver) {
+          ctx.userTookOver(tabId);
+          this.sessions.clearCanceled(tabId);
+        }
       },
     });
     this.reader = new PageReader(tabs, this.sessions);

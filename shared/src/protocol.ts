@@ -139,6 +139,12 @@ export const ErrorCodes = {
   TargetNotActionable: "target_not_actionable",
   /** The user pressed Stop (control bar or toolbar popup). */
   StoppedByUser: "stopped_by_user",
+  /**
+   * The user took this tab over (Take over in the control bar, Cancel on
+   * Chrome's debugging banner, or their own clicks/keys while the agent
+   * worked). Calls on it fail until they press Resume.
+   */
+  UserTookOver: "user_took_over",
   /** The user paused Hermes and didn't resume before the request gave up waiting. */
   PausedByUser: "paused_by_user",
   /** The page's site is on the user's blocklist. */
@@ -253,6 +259,12 @@ export const ERROR_GUIDE: Record<ErrorCode, { next: string; effect: ErrorEffect 
     effect: "none",
   },
   stopped_by_user: { next: "Don't retry on your own; ask the user how to continue.", effect: "none" },
+  user_took_over: {
+    next:
+      "Stop acting in this tab and ask the user what they did and how to continue; calls on it work again once " +
+      "they press Resume in the Hermes control bar.",
+    effect: "none",
+  },
   paused_by_user: { next: "Wait for the user to press Resume (ask them if needed), then retry.", effect: "none" },
   site_blocked: { next: "Don't retry or work around it; ask the user to do this part themselves.", effect: "none" },
   site_denied: {

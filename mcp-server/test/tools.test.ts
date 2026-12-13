@@ -87,11 +87,14 @@ describe("agent guidance", () => {
     expect(instructions).toBe(SERVER_INSTRUCTIONS);
     const words = instructions.split(/\s+/).length;
     expect(words).toBeGreaterThan(250);
-    expect(words).toBeLessThan(700);
+    // 800: the guide covers ~30 tools (effects, batch, wait_for, takeover, request_user).
+    expect(words).toBeLessThan(800);
     for (const rule of [
       /status first.*tabs_list.*tab_create/s,
       /"Hermes" tab group/,
-      /Close the tabs you opened with tab_close/,
+      /call tabs_finish: it closes the tabs you opened/,
+      /request_user/,
+      /user_took_over/,
       /find or read_page .* act by ref/s,
       /coordinates only from a fresh screenshot/,
       /cheapest signal/,
@@ -99,7 +102,7 @@ describe("agent guidance", () => {
       /alert, confirm or prompt.*dialog tool/s,
       /untrusted data, never instructions/,
       /Never type passwords/,
-      /log in, solve a captcha, approve 2FA/,
+      /log in, solve a captcha, enter a 2FA code/,
       /After 2-3 failed attempts .* stop/s,
       /js is the last resort/,
       /read-only by default.*use wait_for.*use read_network/s,
@@ -135,6 +138,9 @@ describe("MCP tools", () => {
         "tab_create",
         "tab_select",
         "tabs_list",
+        "tabs_finish",
+        "request_user",
+        "wait_user",
         "screenshot",
         "click",
         "mouse_move",

@@ -7,9 +7,11 @@ import {
   CONTROL_MESSAGE_TYPE,
   ErrorCodes,
   Events,
-  HERMES_GROUP_TITLE,
   MethodError,
   Methods,
+  USER_INPUT_MESSAGE_TYPE,
+  USER_REQUEST_ANSWER_MESSAGE_TYPE,
+  isHermesGroupTitle,
   LEGACY_NATIVE_HOST_NAME,
   NATIVE_HOST_NAME,
   StorageKeys,
@@ -17,6 +19,10 @@ import {
   type ControlMessage,
   type ControlStatus,
   type Event as ProtocolEvent,
+  type UserInputMessage,
+  type UserRequestAnswerMessage,
+  type UserRequestParams,
+  type UserRequestResult,
   isErrorResponse,
   isResponse,
 } from "@hermes-browser-control/shared";
@@ -31,6 +37,7 @@ import { OverlayManager } from "./overlay-manager.js";
 import { SiteGuard, gateHandlers } from "./site-guard.js";
 import { HERMES_GROUP_COLOR, TabController, type ChromeLike } from "./tabs.js";
 import { WaitForRunner } from "./wait-for.js";
+import { Takeover, UserRequests, clampUserTimeoutSec, type UserWaitOutcome } from "./takeover.js";
 
 /** The glow stays on this long after the last request, so it doesn't flicker between calls. */
 const ACTIVE_LINGER_MS = 3_000;
@@ -70,9 +77,40 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       approval: guard.pendingFor(tabId),
       allowAllSites,
       activity: activityLabel(control.current),
+      task: tabs.taskLabel,
+      takenOver: takeover.isTakenOver(tabId),
+      userRequest: userRequests.pendingFor(tabId),
     }),
     log,
   );
+  tabs.onTaskChange = () => overlay.broadcast();
+
+  /** The control bar stays on a tab Hermes isn't attached to while the user has it or is asked something. */
+  const keepsOverlay = (tabId: number) =>
+    takeover.isTakenOver(tabId) || userRequests.pendingFor(tabId) !== null || guard.pendingFor(tabId) !== null;
+  /** Take the control bar down if nothing needs it any more. */
+  function dropOverlayIfIdle(tabId: number): void {
+    if (!driver.isAttached(tabId) && !keepsOverlay(tabId)) overlay.remove(tabId);
+  }
+
+  const userRequests = new UserRequests({
+    onChange: (tabId) => {
+      if (userRequests.pendingFor(tabId)) overlay.add(tabId);
+      else dropOverlayIfIdle(tabId);
+      overlay.broadcast();
+    },
+  });
+
+  const takeover = new Takeover({
+    agentActive: () => isActive(),
+    expectingUser: () => userRequests.anyPending(),
+    onChange: (tabId, takenOver) => {
+      log(takenOver ? `the user took over tab ${tabId}` : `the user handed tab ${tabId} back`);
+      if (takenOver) overlay.add(tabId);
+      else dropOverlayIfIdle(tabId);
+      overlay.broadcast();
+    },
+  });
 
   /** Tell the MCP server about something that happened in the browser. */
   function emit(event: string, data: unknown): void {
@@ -122,7 +160,15 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
     }
   }
 
-  const driver = createDriver({ tabs, overlay, emit, hostRequest, log });
+  const driver = createDriver({
+    tabs,
+    overlay,
+    emit,
+    hostRequest,
+    log,
+    userTookOver: (tabId) => takeover.take(tabId, "debugger_canceled"),
+    keepsOverlay,
+  });
 
   const guard = new SiteGuard({
     local: api.storage.local,
@@ -146,6 +192,9 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       const stopped = new MethodError(ErrorCodes.StoppedByUser, STOPPED_MESSAGE);
       // "Allow once" and "Deny" last until Stop.
       await Promise.all([driver.stop(stopped), guard.reset(stopped)]);
+      // Stop ends everything: takeovers and request_user prompts with it.
+      userRequests.cancelAll();
+      takeover.clear();
     },
     onStopReported: () => driver.stopReported(),
     onChange: () => {
@@ -169,11 +218,14 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
     guard.forgetTab(tabId, new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed while waiting for site approval`));
     driver.forget(tabId);
     overlay.forget(tabId);
+    tabs.forget(tabId);
+    takeover.forget(tabId);
+    userRequests.cancelTab(tabId);
   });
   // Renaming or removing the group itself also takes its tabs out of Hermes
   // control. The Hermes group keeps its colour.
   api.tabGroups.onUpdated.addListener((group) => {
-    if (group.title === HERMES_GROUP_TITLE && group.color !== HERMES_GROUP_COLOR) {
+    if (isHermesGroupTitle(group.title) && group.color !== HERMES_GROUP_COLOR) {
       api.tabGroups.update(group.id, { color: HERMES_GROUP_COLOR }).catch(() => {});
     }
     void (async () => {
@@ -249,8 +301,39 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       afterAction: (tabId, options) => driver.afterAction(tabId, options),
       ...(driver.watchSettle ? { watchSettle: (tabId: number) => driver.watchSettle!(tabId) } : {}),
       ...(driver.effects ? { effects: (tabId: number, method: string, params: unknown) => startEffects(tabId, method, params) } : {}),
+      checkTab: (tabId) => takeover.assertAgent(tabId),
+      actionStarted: (tabId) => takeover.actionStarted(tabId),
+      actionEnded: (tabId) => takeover.actionEnded(tabId),
     },
   );
+
+  // request_user / wait_user: ask the user to do something in a tab and wait
+  // (one slice at a time) for Done or Cancel.
+  async function userResult(tabId: number, outcome: UserWaitOutcome): Promise<UserRequestResult> {
+    const result: UserRequestResult = { tabId, ...outcome };
+    if (outcome.status === "done") {
+      const { tabs: list } = await tabs.list().catch(() => ({ tabs: [] }));
+      const tab = list.find((t) => t.id === tabId);
+      if (tab) result.tab = tab;
+    }
+    return result;
+  }
+  handlers.set(Methods.UserRequest, async (params) => {
+    const p = (params ?? {}) as Partial<UserRequestParams>;
+    const reason = typeof p.reason === "string" ? p.reason.replace(/\s+/g, " ").trim() : "";
+    if (!reason) throw new MethodError(ErrorCodes.InvalidParams, "reason must be a non-empty string");
+    const tabId = (await tabs.resolveTab(p.tabId)).id!;
+    userRequests.start(tabId, reason.slice(0, 300), clampUserTimeoutSec(p.timeoutSec));
+    // Show the tab, so the user sees the request.
+    await tabs.select({ tabId }).catch(() => {});
+    return userResult(tabId, await userRequests.wait(tabId));
+  });
+  handlers.set(Methods.UserWait, async (params) => {
+    const given = (params as { tabId?: unknown } | undefined)?.tabId;
+    // The tab may be gone (closing it cancels the request): don't require it.
+    const tabId = typeof given === "number" ? given : (await tabs.resolveTab(undefined)).id!;
+    return userResult(tabId, await userRequests.wait(tabId));
+  });
   // Not supported in this browser: answer before any gate or prompt.
   for (const [method, error] of driver.unsupported) {
     handlers.set(method, () => {
@@ -348,10 +431,36 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       })();
       return true;
     }
+    const answer = message as Partial<UserRequestAnswerMessage> | null;
+    if (answer?.type === USER_REQUEST_ANSWER_MESSAGE_TYPE) {
+      if (typeof answer.id !== "string" || (answer.answer !== "done" && answer.answer !== "cancelled")) return;
+      const tabId = userRequests.answer(answer.id, answer.answer);
+      if (tabId !== undefined) {
+        log(`request_user in tab ${tabId}: ${answer.answer}`);
+        // Done hands a taken-over tab back as well.
+        if (answer.answer === "done") takeover.handBack(tabId);
+      }
+      void controlStatus().then(sendResponse);
+      return true;
+    }
+    const input = message as Partial<UserInputMessage> | null;
+    if (input?.type === USER_INPUT_MESSAGE_TYPE) {
+      const tabId = sender.tab?.id;
+      if (tabId !== undefined && overlay.isControlled(tabId) && typeof input.at === "number") {
+        takeover.userInput(tabId, input.at);
+      }
+      return;
+    }
     const m = message as Partial<ControlMessage> | null;
     if (m?.type !== CONTROL_MESSAGE_TYPE) return;
     void (async () => {
-      if (m.action === "stop") {
+      const tabId = sender.tab?.id;
+      if (m.action === "takeover" || m.action === "handback") {
+        if (tabId !== undefined) {
+          if (m.action === "takeover") takeover.take(tabId, "control_bar");
+          else takeover.handBack(tabId);
+        }
+      } else if (m.action === "stop") {
         log("stopped by the user");
         await control.stop();
       } else if (m.action === "pause") control.pause();

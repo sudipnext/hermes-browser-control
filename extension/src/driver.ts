@@ -22,6 +22,10 @@ export interface DriverContext {
   /** Ask the native host something (Firefox: trusted input over WebDriver BiDi). */
   hostRequest(method: string, params?: unknown, timeoutMs?: number): Promise<unknown>;
   log(...args: unknown[]): void;
+  /** The user took the tab over by cancelling the browser's own control (Chrome's debugging banner). */
+  userTookOver?(tabId: number): void;
+  /** The tab keeps its control bar even without the agent attached (taken over, or a request_user prompt). */
+  keepsOverlay?(tabId: number): boolean;
 }
 
 export interface Driver {

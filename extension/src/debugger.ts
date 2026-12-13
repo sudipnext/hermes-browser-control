@@ -148,9 +148,10 @@ export class DebuggerSessions {
     this.focusEmulated.delete(tabId);
     this.clearDialog(tabId);
     if (this.detaching.has(tabId)) return;
-    if (was) this.options.onEnded?.(tabId);
     if (reason === "canceled_by_user") this.canceled.add(tabId);
+    // onDetached first: it may decide the tab keeps its control bar (user takeover).
     this.options.onDetached?.(tabId, reason);
+    if (was) this.options.onEnded?.(tabId);
   };
 
   /** Open JavaScript dialogs per tab. */
@@ -206,6 +207,14 @@ export class DebuggerSessions {
 
   attachedTabs(): number[] {
     return [...this.attached];
+  }
+
+  /**
+   * The user's Cancel was reported another way (user_took_over): don't also
+   * fail the next call with debugger_canceled.
+   */
+  clearCanceled(tabId: number): void {
+    this.canceled.delete(tabId);
   }
 
   /** Refuse to attach (throwing `error`) until unblock(); sessions already attached stay. */

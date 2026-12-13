@@ -27,6 +27,12 @@ export interface OverlayState {
   allowAllSites: boolean;
   /** What the agent is doing, for the control bar ("Clicking"); null when idle. */
   activity: string | null;
+  /** The task label, "" for none. */
+  task?: string;
+  /** The user took this tab over. */
+  takenOver?: boolean;
+  /** A request_user prompt up in this tab. */
+  userRequest?: { id: string; reason: string } | null;
 }
 
 /** How long to wait for the overlay to confirm it is hidden before capturing anyway. */

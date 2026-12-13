@@ -325,6 +325,28 @@ describe("SiteGuard", () => {
     });
     await expect(failing.get(Methods.ReadPage)!({})).rejects.toMatchObject({ code: ErrorCodes.PageUnresponsive });
   });
+
+  it("refuses every page method on a taken-over tab and brackets actions", async () => {
+    const t = setup();
+    await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
+    const taken = new Set<number>([1]);
+    const gated = gateHandlers(t.raw, t.guard, t.tabs, {
+      checkTab: (tabId) => {
+        if (taken.has(tabId)) throw new MethodError(ErrorCodes.UserTookOver, `the user took over tab ${tabId}`);
+      },
+      actionStarted: (tabId) => void t.calls.push(`start ${tabId}`),
+      actionEnded: (tabId) => void t.calls.push(`end ${tabId}`),
+    });
+    for (const m of [Methods.Screenshot, Methods.ReadPage, Methods.Click, Methods.Evaluate, Methods.Dialog, Methods.Navigate]) {
+      await expect(gated.get(m)!({ url: "https://example.com/" })).rejects.toMatchObject({ code: ErrorCodes.UserTookOver });
+    }
+    // Tab listing isn't page work: still allowed.
+    await gated.get(Methods.TabsList)!({});
+    expect(t.calls).toEqual(["list"]);
+    taken.clear();
+    await gated.get(Methods.Click)!({});
+    expect(t.calls).toEqual(["list", "start 1", "click", "end 1"]);
+  });
 });
 
 describe("Allow all sites", () => {

@@ -307,8 +307,11 @@ covered (`[target_covered]` names the element on top). Results name what was act
 | --- | --- | --- |
 | `status` | | Whether the extension is connected; its version, the socket path, and `allowAllSites` (whether the user turned on *Allow all sites*, so no approval prompt will appear) |
 | `tabs_list` | | Tabs in the "Hermes" group: id, url, title, active |
-| `tab_create` | `url?`, `timeoutMs?` | Open a tab in the "Hermes" group (creating the group), optionally at a URL, and wait for it to load |
+| `tab_create` | `url?`, `timeoutMs?`, `keep?`, `task?` | Open a tab in the "Hermes" group (creating the group), optionally at a URL, and wait for it to load. `keep` leaves it open at `tabs_finish`; `task` labels the group ("Hermes · Filing expense report") and the control bar |
 | `tab_close` | `tabId` | Close a Hermes tab |
+| `tabs_finish` | `keep?` (tab ids) | Task done: close the tabs the agent opened, except kept ones; tabs the user moved into the group stay. Returns `closed`, `kept`, `notOwned` |
+| `request_user` | `reason`, `timeoutSec?` (default 300, max 900), `tabId?` | Show `reason` in the tab's control bar with Done and Cancel and wait; returns `done`, `cancelled`, `timeout`, or `waiting` after 45 s |
+| `wait_user` | `tabId?` | Keep waiting for a `request_user` answer (45 s per call) |
 | `tab_select` | `tabId` | Make a Hermes tab the active one |
 | `navigate` | `url?` or `action?` (`back` / `forward` / `reload`), `tabId?`, `timeoutMs?` | Load a URL or move through history; waits for the load (returns `loaded: false` on timeout) |
 | `screenshot` | `tabId?`, `format?` (`jpeg` / `png`), `quality?`, `region?`, `labels?` | Viewport image (background tabs too, without switching to them), long side <= 1568 px and <= 1.15 megapixels, plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop. `labels: true` draws numbered boxes over up to 60 interactive elements in view onto the image (never into the page) and lists them, e.g. `[3] ref=e41 button "Save" (container: Billing)`; click, type and the other ref tools take that ref |
@@ -504,6 +507,15 @@ never touch your real browser profile.
   `paused_by_user` (telling the agent to wait for Resume), before the MCP server's 30 s
   request timeout would. The toolbar badge shows on / off / `||` / `all` (connected,
   disconnected, paused, connected with *Allow all sites*); the popup lists the Hermes tabs and has Stop all.
+- **Take over.** The user takes a tab over with *Take over* in its control bar, with
+  Cancel on Chrome's debugging banner, or by clicking or typing in it while the agent
+  is working. Every page call on that tab then fails with `user_took_over` (telling
+  the agent to stop and ask) until the user presses *Resume* in the bar. Input during
+  the agent's own actions, and while a `request_user` prompt is up, doesn't count.
+- **request_user** puts the agent's request ("Please log in, then press Done") in the
+  control bar with *Done* and *Cancel*. One call waits at most 45 s (common MCP clients
+  time out a tool call at 60 s) and returns `waiting`; `wait_user` keeps waiting, up to
+  `timeoutSec`. Closing the tab or Stop answers `cancelled`.
 - **Site approval.** Reading (`screenshot`, `read_page`, `find`, `get_text`,
   `read_console`, `read_network`, `tabs_list`) needs none. The first action (`click`, `type`, `key`, `scroll`, `drag`,
   `mouse_move`, `form_input`, `js`) on a new origin shows a prompt in the tab's control

@@ -5,6 +5,32 @@ import type { BrowserName, InputMode } from "./protocol.js";
 /** Title of the tab group the agent may act in. Tabs outside it are off limits. */
 export const HERMES_GROUP_TITLE = "Hermes";
 
+/** Between the group title and the task label: "Hermes · Filing expense report". */
+export const TASK_SEPARATOR = " · ";
+
+/** Longest task label shown in the tab group title and the control bar. */
+export const MAX_TASK_LABEL_CHARS = 40;
+
+/** The task label as shown: one line, at most MAX_TASK_LABEL_CHARS, cut at a word with "…". */
+export function taskLabel(task: string | undefined): string {
+  const flat = (task ?? "").replace(/\s+/g, " ").trim();
+  if (flat.length <= MAX_TASK_LABEL_CHARS) return flat;
+  const cut = flat.slice(0, MAX_TASK_LABEL_CHARS - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space >= MAX_TASK_LABEL_CHARS / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** The Hermes group's title for a task: "Hermes", or "Hermes · <label>". */
+export function hermesGroupTitle(task?: string): string {
+  const label = taskLabel(task);
+  return label ? `${HERMES_GROUP_TITLE}${TASK_SEPARATOR}${label}` : HERMES_GROUP_TITLE;
+}
+
+/** Whether a tab group title marks a Hermes group ("Hermes" with or without a task label). */
+export function isHermesGroupTitle(title: string | undefined): boolean {
+  return title === HERMES_GROUP_TITLE || (title?.startsWith(`${HERMES_GROUP_TITLE}${TASK_SEPARATOR}`) ?? false);
+}
+
 export const Methods = {
   Ping: "ping",
   TabsList: "tabs.list",
@@ -12,6 +38,9 @@ export const Methods = {
   TabClose: "tabs.close",
   TabSelect: "tabs.select",
   Navigate: "tabs.navigate",
+  TabsFinish: "tabs.finish",
+  UserRequest: "user.request",
+  UserWait: "user.wait",
   Screenshot: "page.screenshot",
   Click: "input.click",
   MouseMove: "input.mouseMove",
@@ -46,6 +75,64 @@ export interface TabCreateParams extends SettleParams {
   url?: string;
   /** Wait at most this long for the page to load (only when url is set). */
   timeoutMs?: number;
+  /** tabs.finish leaves this tab open (a deliverable the user should see). */
+  keep?: boolean;
+  /** Short task label for the tab group title and the control bar; "" clears it. */
+  task?: string;
+}
+
+export interface TabsFinishParams {
+  /** Agent-created tabs to leave open besides those created with keep. */
+  keep?: number[];
+}
+
+export interface TabsFinishResult {
+  /** Agent-created tabs that were closed. */
+  closed: number[];
+  /** Agent-created tabs left open (keep). */
+  kept: TabInfo[];
+  /** Tabs in the Hermes group the agent didn't create (the user moved them in): left alone. */
+  notOwned: TabInfo[];
+}
+
+// --- Asking the user to act in a tab ------------------------------------------------
+
+export const DEFAULT_USER_REQUEST_TIMEOUT_SEC = 300;
+export const MAX_USER_REQUEST_TIMEOUT_SEC = 900;
+/**
+ * One request_user / wait_user call waits at most this long before it
+ * returns "waiting": under the 60 s tool-call timeout common MCP clients use,
+ * so a long wait is a few calls instead of one that the client abandons.
+ */
+export const USER_WAIT_SLICE_MS = 45_000;
+
+export type UserRequestStatus = "done" | "cancelled" | "timeout" | "waiting";
+
+export interface UserRequestParams {
+  tabId?: number;
+  /** Shown in the control bar, e.g. "Please log in, then press Done". */
+  reason: string;
+  /** How long the request stays up (default 300, at most 900). */
+  timeoutSec?: number;
+}
+
+export interface UserWaitParams {
+  tabId?: number;
+}
+
+export interface UserRequestResult {
+  tabId: number;
+  /**
+   * done: the user pressed Done. cancelled: they pressed Cancel, closed the
+   * tab or pressed Stop. timeout: nobody answered within timeoutSec. waiting:
+   * still up; call wait_user to keep waiting.
+   */
+  status: UserRequestStatus;
+  reason: string;
+  /** Seconds left before the request times out (status "waiting"). */
+  remainingSec?: number;
+  /** The tab after the user's turn (status "done"). */
+  tab?: TabInfo;
 }
 
 export interface TabIdParams {
@@ -896,16 +983,47 @@ export interface OverlayStateMessage {
   allowAllSites: boolean;
   /** What the agent is doing ("Clicking"), or null when idle. */
   activity?: string | null;
+  /** The task label (taskLabel()), shown after the bar's text; "" for none. */
+  task?: string;
+  /** The user took this tab over: the bar offers Resume. */
+  takenOver?: boolean;
+  /** The agent asked the user to do something here: the bar shows it with Done and Cancel. */
+  userRequest?: { id: string; reason: string } | null;
 }
 
 /** Overlay or popup -> service worker. */
 export const CONTROL_MESSAGE_TYPE = "hermes:control";
 
-export type ControlAction = "status" | "stop" | "pause" | "resume";
+/**
+ * takeover / handback: the user takes the sending tab over from the agent, or
+ * hands it back (Resume). Overlay only (the tab is the sender's).
+ */
+export type ControlAction = "status" | "stop" | "pause" | "resume" | "takeover" | "handback";
 
 export interface ControlMessage {
   type: typeof CONTROL_MESSAGE_TYPE;
   action: ControlAction;
+}
+
+/** Overlay -> service worker: the user pressed Done or Cancel on a request_user prompt. */
+export const USER_REQUEST_ANSWER_MESSAGE_TYPE = "hermes:user-request-answer";
+
+export interface UserRequestAnswerMessage {
+  type: typeof USER_REQUEST_ANSWER_MESSAGE_TYPE;
+  id: string;
+  answer: "done" | "cancelled";
+}
+
+/**
+ * Overlay -> service worker: the user pressed a key or a pointer button in the
+ * page (trusted events only, not on the control bar). `at` is Date.now().
+ */
+export const USER_INPUT_MESSAGE_TYPE = "hermes:user-input";
+
+export interface UserInputMessage {
+  type: typeof USER_INPUT_MESSAGE_TYPE;
+  kind: "pointer" | "key";
+  at: number;
 }
 
 export interface ControlledTab {

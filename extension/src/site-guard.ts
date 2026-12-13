@@ -339,6 +339,14 @@ export interface GateOptions {
    * the gate adds the report to the result as `effects`.
    */
   effects?: (tabId: number, method: string, params: unknown) => Promise<EffectsSession | undefined>;
+  /**
+   * Runs first for every gated method that targets an existing tab (all but
+   * tab_create): throws to refuse it (the user took the tab over).
+   */
+  checkTab?: (tabId: number) => void;
+  /** An approved action starts or ends on the tab (the page sees its input in between). */
+  actionStarted?: (tabId: number) => void;
+  actionEnded?: (tabId: number) => void;
 }
 
 async function startEffects(options: GateOptions, tabId: number, method: string, params: unknown): Promise<EffectsSession | undefined> {
@@ -426,6 +434,7 @@ export function gateHandlers(
     gated.set(method, async (params) => {
       const p = (params ?? {}) as { tabId?: unknown; url?: unknown; action?: unknown };
       if (gate === "open") {
+        if (method === Methods.Navigate) options.checkTab?.((await tabs.resolveTab(p.tabId)).id!);
         if (typeof p.url === "string") await guard.assertAllowed(p.url, "opening");
         // navigate reports where it went and what is on the new page.
         let fx: EffectsSession | undefined;
@@ -452,6 +461,7 @@ export function gateHandlers(
         return withEffects(out, await finishEffects(fx, { result }));
       }
       const tab = await tabs.resolveTab(p.tabId);
+      options.checkTab?.(tab.id!);
       await guard.assertAllowed(tabUrl(tab));
       if (gate === "dialog") {
         if (p.action === "accept" && !(await guard.isApproved(tabUrl(tab)))) {
@@ -474,38 +484,45 @@ export function gateHandlers(
           await guard.assertAllowed(now);
           url = now;
         }
+        // The user may have taken over while the approval prompt was up.
+        options.checkTab?.(tab.id!);
         let result: unknown;
-        await options.beforePageWork?.(tab.id!);
-        // Measure from before the input (a cheap page probe), then watch, so
-        // a navigation or request the input starts is seen.
-        const fx = await startEffects(options, tab.id!, method, params);
-        const watch = wantsSettle(method, params) ? startWatch(options, tab.id!) : undefined;
+        options.actionStarted?.(tab.id!);
         try {
-          result = await handler(params);
-        } catch (err) {
-          watch?.dispose();
-          // The action opened a dialog: it happened, and the page now waits on the dialog.
-          if (err instanceof DialogInterrupt) {
-            const effects = await finishEffects(fx, { dialog: err.dialog });
-            return interruptedResult(err, {
-              ...(watch ? { settled: { waitedMs: 0, reason: "dialog" } satisfies Settled } : {}),
-              ...(effects ? { effects } : {}),
-            });
+          await options.beforePageWork?.(tab.id!);
+          // Measure from before the input (a cheap page probe), then watch, so
+          // a navigation or request the input starts is seen.
+          const fx = await startEffects(options, tab.id!, method, params);
+          const watch = wantsSettle(method, params) ? startWatch(options, tab.id!) : undefined;
+          try {
+            result = await handler(params);
+          } catch (err) {
+            watch?.dispose();
+            // The action opened a dialog: it happened, and the page now waits on the dialog.
+            if (err instanceof DialogInterrupt) {
+              const effects = await finishEffects(fx, { dialog: err.dialog });
+              return interruptedResult(err, {
+                ...(watch ? { settled: { waitedMs: 0, reason: "dialog" } satisfies Settled } : {}),
+                ...(effects ? { effects } : {}),
+              });
+            }
+            fx?.dispose();
+            throw err;
           }
-          fx?.dispose();
-          throw err;
-        }
-        const settled = await settleWatch(watch, "action");
-        if (settled && result && typeof result === "object") result = { ...result, settled };
-        try {
-          await options.afterAction?.(tab.id!, { settled: settled !== undefined });
-        } catch (err) {
-          if (err instanceof DialogInterrupt) {
-            return interruptedResult(err, withEffects(result, await finishEffects(fx, { result, dialog: err.dialog })));
+          const settled = await settleWatch(watch, "action");
+          if (settled && result && typeof result === "object") result = { ...result, settled };
+          try {
+            await options.afterAction?.(tab.id!, { settled: settled !== undefined });
+          } catch (err) {
+            if (err instanceof DialogInterrupt) {
+              return interruptedResult(err, withEffects(result, await finishEffects(fx, { result, dialog: err.dialog })));
+            }
+            // The action itself succeeded; a failed probe doesn't change that.
           }
-          // The action itself succeeded; a failed probe doesn't change that.
+          return withEffects(result, await finishEffects(fx, { result }));
+        } finally {
+          options.actionEnded?.(tab.id!);
         }
-        return withEffects(result, await finishEffects(fx, { result }));
       }
       // find reads the stored snapshot; wait_for gets the page ready itself (without stopping a pending navigation).
       if (method !== Methods.Find && method !== Methods.WaitFor) await options.beforePageWork?.(tab.id!);
