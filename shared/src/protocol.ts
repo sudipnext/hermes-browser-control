@@ -144,6 +144,8 @@ export const ErrorCodes = {
   PageUnresponsive: "page_unresponsive",
   /** A screenshot of a tab that isn't showing (background tab, minimized or covered window). */
   TabHidden: "tab_hidden",
+  /** A screenshot of a tab whose window is minimized: Chrome draws nothing there. */
+  WindowMinimized: "window_minimized",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
   /** The tool exists, but the Firefox extension can't do it yet. */

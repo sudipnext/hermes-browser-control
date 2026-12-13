@@ -47,6 +47,12 @@ export interface DebuggerSessionsOptions {
   log?: (...args: unknown[]) => void;
   /** Send Page.enable after attaching, so dialog events arrive. */
   pageEvents?: boolean;
+  /**
+   * Turn on Emulation.setFocusEmulationEnabled after attaching, so a tab the
+   * user isn't looking at behaves as focused (focus events, :focus styles,
+   * no focus-related throttling). Chrome turns it off again on detach.
+   */
+  focusEmulation?: boolean;
   /** A dialog opened (info) or closed (null) in a tab. */
   onDialog?: (tabId: number, info: DialogInfo | null) => void;
   /** Whether the tab is loading (chrome.tabs status); ready() only stops a navigation when it is. */
@@ -110,6 +116,8 @@ export class DebuggerSessions {
   private readonly attached = new Set<number>();
   /** When each session was attached (ms since epoch). */
   private readonly attachedAt = new Map<number, number>();
+  /** Tabs whose attach brought up Chrome's debugging banner. */
+  private readonly bannerShownBy = new Set<number>();
   private readonly attaching = new Map<number, Promise<void>>();
   /** Tabs whose session the user canceled, not yet reported to the agent. */
   private readonly canceled = new Set<number>();
@@ -122,6 +130,7 @@ export class DebuggerSessions {
     const tabId = source.tabId;
     if (tabId === undefined) return;
     const was = this.attached.delete(tabId);
+    this.bannerShownBy.delete(tabId);
     this.clearDialog(tabId);
     if (this.detaching.has(tabId)) return;
     if (was) this.options.onEnded?.(tabId);
@@ -195,6 +204,15 @@ export class DebuggerSessions {
     return at === undefined ? Number.POSITIVE_INFINITY : Date.now() - at;
   }
 
+  /**
+   * Whether attaching this tab's session made Chrome show its "started
+   * debugging this browser" banner (no other session was attached then).
+   * The banner resizes the viewport a moment after attaching.
+   */
+  showedBanner(tabId: number): boolean {
+    return this.bannerShownBy.has(tabId);
+  }
+
   /** Attach to the tab unless already attached. */
   async ensureAttached(tabId: number): Promise<void> {
     if (this.canceled.has(tabId)) {
@@ -212,16 +230,20 @@ export class DebuggerSessions {
     const attach = this.api
       .attach({ tabId }, CDP_VERSION)
       .then(async () => {
-        await this.enablePageEvents(tabId);
+        // No other session: attaching makes Chrome show its debugging banner.
+        const alone = this.attached.size === 0;
+        await this.prepareSession(tabId);
         this.attached.add(tabId);
         this.attachedAt.set(tabId, Date.now());
+        if (alone) this.bannerShownBy.add(tabId);
+        else this.bannerShownBy.delete(tabId);
         this.options.onAttached?.(tabId);
       })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
         // Already attached by us (e.g. the worker restarted and lost its state).
         if (/already attached/i.test(message) && !/another/i.test(message)) {
-          void this.enablePageEvents(tabId);
+          void this.prepareSession(tabId);
           this.attached.add(tabId);
           this.options.onAttached?.(tabId);
           return;
@@ -233,14 +255,27 @@ export class DebuggerSessions {
     return attach;
   }
 
-  private async enablePageEvents(tabId: number): Promise<void> {
-    if (!this.options.pageEvents) return;
-    const enable = this.api.sendCommand({ tabId }, "Page.enable").catch((err) => {
-      this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
-    });
-    // Page.enable is renderer-side, so it waits for a pending navigation to
-    // commit; don't hold the attach for it (it takes effect when it lands).
-    await settlesWithin(enable, PAGE_ENABLE_WAIT_MS);
+  /** Per-session setup: page events (dialogs) and focus emulation, sent together. */
+  private async prepareSession(tabId: number): Promise<void> {
+    const setup: Promise<unknown>[] = [];
+    if (this.options.pageEvents) {
+      setup.push(
+        this.api.sendCommand({ tabId }, "Page.enable").catch((err) => {
+          this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
+        }),
+      );
+    }
+    if (this.options.focusEmulation) {
+      setup.push(
+        this.api.sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch((err) => {
+          this.options.log?.("focus emulation failed", tabId, err);
+        }),
+      );
+    }
+    if (setup.length === 0) return;
+    // Both are renderer-side, so they wait for a pending navigation to
+    // commit; don't hold the attach for them (they take effect when it lands).
+    await settlesWithin(Promise.all(setup), PAGE_ENABLE_WAIT_MS);
   }
 
   /**
@@ -319,6 +354,7 @@ export class DebuggerSessions {
     this.canceled.delete(tabId);
     if (!this.attached.has(tabId)) return;
     this.attached.delete(tabId);
+    this.bannerShownBy.delete(tabId);
     this.clearDialog(tabId);
     this.detaching.add(tabId);
     try {
@@ -339,6 +375,7 @@ export class DebuggerSessions {
   /** The tab closed: Chrome detaches by itself; forget it. */
   forget(tabId: number): void {
     if (this.attached.delete(tabId)) this.options.onEnded?.(tabId);
+    this.bannerShownBy.delete(tabId);
     this.canceled.delete(tabId);
     this.clearDialog(tabId);
   }

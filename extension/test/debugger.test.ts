@@ -40,6 +40,25 @@ class FakeDebugger implements DebuggerApi {
 }
 
 describe("DebuggerSessions", () => {
+  it("turns on focus emulation and page events right after attaching", async () => {
+    const api = new FakeDebugger();
+    const sessions = new DebuggerSessions(api, { pageEvents: true, focusEmulation: true });
+    await sessions.send(1, "A");
+    expect(api.commands.map(([, m]) => m)).toEqual(["Page.enable", "Emulation.setFocusEmulationEnabled", "A"]);
+  });
+
+  it("knows which attach brought up the debugging banner", async () => {
+    const api = new FakeDebugger();
+    const sessions = new DebuggerSessions(api);
+    await sessions.send(1, "A");
+    await sessions.send(2, "B");
+    expect(sessions.showedBanner(1)).toBe(true);
+    expect(sessions.showedBanner(2)).toBe(false);
+    await sessions.detachAll();
+    await sessions.send(2, "C");
+    expect(sessions.showedBanner(2)).toBe(true);
+  });
+
   it("attaches once per tab, even for concurrent commands", async () => {
     const api = new FakeDebugger();
     const sessions = new DebuggerSessions(api);
