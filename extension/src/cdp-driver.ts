@@ -30,6 +30,7 @@ export interface CdpDriverApi {
       args: [number, number];
     }): Promise<Array<{ result?: unknown }>>;
   };
+  windows?: { get(windowId: number): Promise<{ state?: string }> };
 }
 
 export class CdpDriver implements Driver {

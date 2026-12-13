@@ -20,6 +20,10 @@ const LABELS: Record<string, string> = {
   [Methods.FormInput]: "Filling in a form",
   [Methods.Evaluate]: "Running a script",
   [Methods.Dialog]: "Answering a dialog",
+  [Methods.WaitFor]: "Waiting for the page",
+  [Methods.Batch]: "Running several steps",
+  [Methods.ReadConsole]: "Reading the console",
+  [Methods.ReadNetwork]: "Reading network requests",
 };
 
 /** A short present-tense label, or null for methods the user needn't see. */
