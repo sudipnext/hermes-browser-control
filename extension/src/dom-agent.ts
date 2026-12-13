@@ -552,6 +552,8 @@ function snapshot(): DomSnapshot {
       };
       const value = valueOf(el, role);
       if (value !== undefined) node.value = { value };
+      const description = squash(el.getAttribute("placeholder") ?? el.getAttribute("title") ?? "");
+      if (description) node.description = { value: clip(description, MAX_TEXT) };
       nodes.push(node);
       parentNode.childIds!.push(node.nodeId);
       if (INTERACTIVE_ROLES.has(role) || isFocusable(el)) {
@@ -606,7 +608,15 @@ function snapshot(): DomSnapshot {
   };
 
   const frame = buildFrame(document);
-  return { token: registry.token, url: location.href, title: document.title, frame, boxes, viewport: viewport() };
+  return {
+    token: registry.token,
+    url: location.href,
+    title: document.title,
+    frame,
+    boxes,
+    viewport: viewport(),
+    ...(count >= MAX_NODES ? { capped: true } : {}),
+  };
 }
 
 /** The token of this document's registry (a different one means the page navigated). */

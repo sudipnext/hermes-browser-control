@@ -44,7 +44,12 @@ export interface TabResolver {
 
 /** Resolves element refs from read_page to viewport points (CSS px). */
 export interface RefResolver {
-  refPoint(tabId: number, ref: unknown, options?: { scroll?: boolean }): Promise<{ x: number; y: number }>;
+  /** reResolved: the ref's element had been replaced and the ref was matched to the replacement. */
+  refPoint(
+    tabId: number,
+    ref: unknown,
+    options?: { scroll?: boolean },
+  ): Promise<{ x: number; y: number; reResolved?: string }>;
 }
 
 export interface InputControllerOptions {
@@ -363,7 +368,7 @@ export class InputController {
     ref: unknown,
     what = "point",
     scroll = true,
-  ): Promise<{ x: number; y: number; ref?: string }> {
+  ): Promise<{ x: number; y: number; ref?: string; reResolved?: string }> {
     const label = what === "point" ? "" : `${what} `;
     if (ref !== undefined) {
       if (x !== undefined || y !== undefined) throw invalid(`pass either ${label}x/y or a ${label}ref, not both`);
@@ -452,6 +457,7 @@ export class InputController {
     }
     const tabId = await this.tabId(p);
     let from = await this.point(tabId, p.fromX, p.fromY, p.fromRef, "from");
+    const firstFrom = from;
     const to = await this.point(tabId, p.toX, p.toY, p.toRef, "to");
     // Scrolling the target into view may have moved the start element.
     if (p.fromRef !== undefined && p.toRef !== undefined) {
@@ -469,7 +475,7 @@ export class InputController {
       this.pointer(tabId, to.x, to.y, "drag");
       await this.mouse(tabId, { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
     });
-    return { tabId, ...to };
+    return { tabId, ...to, ...reResolvedOf(firstFrom, to) };
   }
 
   async scroll(params: unknown): Promise<PointerResult> {
@@ -493,14 +499,16 @@ export class InputController {
     if (typeof p.text !== "string" || p.text === "") throw invalid("text must be a non-empty string");
     if (p.text.length > MAX_TEXT_LENGTH) throw invalid(`text is longer than ${MAX_TEXT_LENGTH} characters`);
     const tabId = await this.tabId(p);
+    let reResolved: string | undefined;
     if (p.ref !== undefined) {
       // Focus the element the way a user would: click it.
       const at = await this.point(tabId, undefined, undefined, p.ref);
+      reResolved = at.reResolved;
       await this.press(tabId, at.x, at.y, "left", 1, 0);
     }
     await this.assertFocusNotSensitive(tabId);
     await this.sessions.send(tabId, "Input.insertText", { text: p.text });
-    return { tabId };
+    return reResolved ? { tabId, reResolved } : { tabId };
   }
 
   /** Throws sensitive_field when the focused element is a password, card or one-time-code field. */
@@ -550,4 +558,10 @@ function clamp(v: number, lo: number, hi: number): number {
 
 function round4(v: number): number {
   return Math.round(v * 10_000) / 10_000;
+}
+
+/** Drag results: the re-resolution notes of both ends, if any. */
+export function reResolvedOf(...points: Array<{ reResolved?: string }>): { reResolved?: string } {
+  const notes = points.map((p) => p.reResolved).filter((n): n is string => !!n);
+  return notes.length ? { reResolved: notes.join(" ") } : {};
 }

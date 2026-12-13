@@ -15,6 +15,8 @@ export interface DomSnapshot {
   frame: DomFrame;
   boxes: Array<[number, Box | null]>;
   viewport: { width: number; height: number };
+  /** The node cap was hit: the rest of the page is missing. */
+  capped?: boolean;
 }
 
 /** A failure the driver turns into a MethodError with this code. */

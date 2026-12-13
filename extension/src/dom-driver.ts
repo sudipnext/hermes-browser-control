@@ -46,13 +46,10 @@ import {
   type PointParams,
   type PointerAction,
   type PointerResult,
-  type ReadPageFilter,
   type ReadPageParams,
   type ReadPageResult,
   type ScrollParams,
   type TypeParams,
-  DEFAULT_READ_MAX_CHARS,
-  MAX_READ_MAX_CHARS,
   MethodError,
   Methods,
   imageScale,
@@ -71,13 +68,24 @@ import {
   type ErrorHint,
 } from "@hermes-browser-control/shared";
 import { clickActions, dragActions, keyActions, moveActions, scrollActions, typeActions } from "./bidi-actions.js";
-import { buildSnapshot, findNodes, renderSnapshot, type Box, type FrameInput, type Snapshot } from "./ax-tree.js";
+import { buildSnapshot, findNodes, type Box, type FrameInput, type Snapshot } from "./ax-tree.js";
+import {
+  checkRefFormat,
+  findOptions,
+  goneError,
+  liveRef,
+  navigatedError,
+  readOptions,
+  readResult,
+  reResolvedNote,
+} from "./ref-tools.js";
+import { rematch, RefRegistry } from "./refs.js";
 import type { DomAgent } from "./dom-agent.js";
 import { DIALOG_EVENT, type AgentFailure, type DialogRecord, type DomFrame, type DomSnapshot, type PointOut } from "./dom-protocol.js";
 import type { Driver, DriverContext } from "./driver.js";
 import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import { imageDimensions } from "./image-size.js";
-import { outsideViewport, sensitiveFieldError, type TabResolver } from "./input.js";
+import { outsideViewport, reResolvedOf, sensitiveFieldError, type TabResolver } from "./input.js";
 import { getTextLimit, getTextResult, readPageText } from "./page-reader.js";
 import { evaluateResult, parseEvaluateParams, scriptThrew } from "./scripting.js";
 import { TrustedInput } from "./trusted-input.js";
@@ -186,7 +194,6 @@ async function evaluateInPage(
 const DEFAULT_DRAG_STEPS = 10;
 const MAX_DRAG_STEPS = 100;
 const MAX_TEXT_LENGTH = 100_000;
-const MAX_FIND_LIMIT = 100;
 const BUTTONS: readonly MouseButton[] = ["left", "right", "middle"];
 
 type AgentMethod = keyof DomAgent;
@@ -273,14 +280,6 @@ function toFrameInput(frame: DomFrame): FrameInput {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function readMaxChars(value: unknown): number {
-  if (value === undefined) return DEFAULT_READ_MAX_CHARS;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 100 || value > MAX_READ_MAX_CHARS) {
-    throw invalid(`max_chars must be an integer from 100 to ${MAX_READ_MAX_CHARS}`);
-  }
-  return value;
-}
-
 /** Runs in the isolated world: set or clear the marker the host finds this tab's BiDi context by. */
 function markForBidi(attribute: string, marker: string | null): void {
   if (marker === null) document.documentElement?.removeAttribute(attribute);
@@ -315,7 +314,8 @@ export class DomDriver implements Driver {
   /** The frame agent coordinates refer to, per tab (from the last screenshot). */
   private readonly geometry = new Map<number, ScreenGeometry>();
   /** The last read_page per tab: refs, and the agent token they belong to. */
-  private readonly snapshots = new Map<number, { snapshot: Snapshot; token: string; url: string }>();
+  /** Element refs per tab, keyed by the page agent's element ids (see refs.ts). */
+  private readonly registries = new Map<number, RefRegistry>();
   /** Dialogs the page already answered that nobody acknowledged yet. */
   private readonly dialogs = new Map<number, DialogInfo>();
   private blocked: MethodError | null = null;
@@ -423,7 +423,7 @@ export class DomDriver implements Driver {
   async release(tabId: number): Promise<void> {
     if (!this.controlled.delete(tabId)) return;
     this.geometry.delete(tabId);
-    this.snapshots.delete(tabId);
+    this.registries.get(tabId)?.reset();
     this.ctx.overlay.remove(tabId);
   }
 
@@ -431,7 +431,7 @@ export class DomDriver implements Driver {
     this.trusted.forget(tabId);
     this.controlled.delete(tabId);
     this.geometry.delete(tabId);
-    this.snapshots.delete(tabId);
+    this.registries.get(tabId)?.reset();
     if (this.dialogs.delete(tabId)) this.ctx.emit(Events.DialogClosed, { tabId });
   }
 
@@ -663,76 +663,98 @@ export class DomDriver implements Driver {
 
   // --- read_page / find / form_input ----------------------------------------------
 
+  /** A fresh snapshot of the tab, its refs taken from the tab's registry (none marked as seen). */
+  private async snapshot(tabId: number): Promise<{ snapshot: Snapshot; snap: DomSnapshot; registry: RefRegistry }> {
+    const snap = await this.agent<DomSnapshot>(tabId, "snapshot");
+    const registry = this.registry(tabId);
+    registry.enterDocument(snap.token);
+    const snapshot = buildSnapshot(toFrameInput(snap.frame), {
+      boxes: new Map(snap.boxes),
+      viewport: snap.viewport,
+      assignRef: registry.assign,
+    });
+    if (snap.capped) snapshot.capped = true;
+    registry.record(snapshot.refs, false);
+    return { snapshot, snap, registry };
+  }
+
+  private registry(tabId: number): RefRegistry {
+    let registry = this.registries.get(tabId);
+    if (!registry) {
+      registry = new RefRegistry();
+      this.registries.set(tabId, registry);
+    }
+    return registry;
+  }
+
   async read(params: unknown): Promise<ReadPageResult> {
     const p = (params ?? {}) as ReadPageParams;
-    const filter: ReadPageFilter = p.filter ?? "all";
-    if (filter !== "all" && filter !== "interactive") throw invalid('filter must be "interactive" or "all"');
-    const limit = readMaxChars(p.maxChars);
+    const options = readOptions(p);
     const tabId = await this.tabId(p);
-    const snap = await this.agent<DomSnapshot>(tabId, "snapshot");
-    const snapshot = buildSnapshot(toFrameInput(snap.frame), { boxes: new Map(snap.boxes), viewport: snap.viewport });
-    this.snapshots.set(tabId, { snapshot, token: snap.token, url: snap.url });
-    const rendered = renderSnapshot(snapshot, { filter, maxChars: limit });
-    return {
-      tabId,
-      url: snap.url,
-      title: snap.title,
-      tree: rendered.text,
-      refCount: snapshot.refs.size,
-      truncated: rendered.truncated,
-      framesNotExpanded: snapshot.framesNotExpanded,
-    };
+    const { snapshot, snap, registry } = await this.snapshot(tabId);
+    registry.markIssued(snapshot.refs.keys());
+    return readResult(tabId, { url: snap.url, title: snap.title }, snapshot, options, registry);
   }
 
-  /** The tab's snapshot, failing if there is none or the page navigated since. */
-  private async current(tabId: number): Promise<{ snapshot: Snapshot; token: string; url: string }> {
-    const known = this.snapshots.get(tabId);
-    if (!known) {
-      throw invalid(`there is no read_page snapshot of tab ${tabId} yet, so refs mean nothing`, {
-        next: "Call read_page on this tab first, then use its refs.",
-      });
-    }
-    let token: string | null = null;
+  /** The page agent's document token, or null when there is no agent (a new page). */
+  private async currentToken(tabId: number): Promise<string | null> {
     try {
       const reply = await this.run<AgentReply>(tabId, callAgent, ["token", []]);
-      if (reply && "ok" in reply && reply.ok) token = reply.value as string;
+      if (reply && "ok" in reply && reply.ok) return reply.value as string;
     } catch {
-      token = null;
+      // No agent: the page is new.
     }
-    if (token !== known.token) {
-      throw new MethodError(
-        ErrorCodes.StaleRef,
-        `the refs for tab ${tabId} are stale: the page navigated since the last read_page`,
-      );
-    }
-    return known;
+    return null;
   }
 
-  private async target(tabId: number, ref: unknown): Promise<{ id: number; token: string; label: string }> {
-    if (typeof ref !== "string" || !/^e\d+$/.test(ref)) throw invalid('ref must look like "e12" (from read_page or find)');
-    const { snapshot, token } = await this.current(tabId);
-    const target = snapshot.refs.get(ref);
-    if (!target) {
-      const range = snapshot.refs.size ? `e1-e${snapshot.refs.size}` : "none";
-      throw invalid(`there is no ref ${ref} in the latest read_page of tab ${tabId} (it has refs ${range})`, {
-        next: "Use a ref from the latest read_page or find of this tab.",
-      });
+  /**
+   * Run a page agent call on a ref's element. If the element was replaced (a
+   * re-render), a fresh snapshot is matched against what the ref was (see
+   * rematch), the ref moves to the replacement and the call runs on it.
+   */
+  private async withRef<T>(
+    tabId: number,
+    ref: unknown,
+    call: (id: number, token: string) => Promise<T>,
+  ): Promise<{ value: T; reResolved?: string }> {
+    checkRefFormat(ref);
+    const registry = this.registries.get(tabId);
+    const entry = liveRef(registry, tabId, ref);
+    const token = await this.currentToken(tabId);
+    if (token === null || token !== registry!.document) throw navigatedError(tabId);
+    try {
+      return { value: await call(entry.key, token) };
+    } catch (err) {
+      if (!(err instanceof MethodError && err.code === ErrorCodes.StaleRef)) throw err;
     }
-    return { id: target.backendNodeId, token, label: `${ref} (${target.role}${target.name ? ` "${target.name}"` : ""})` };
+    const fresh = await this.snapshot(tabId);
+    if (fresh.snap.token !== token) throw navigatedError(tabId, fresh.snap.url);
+    const match = rematch(entry, fresh.snapshot.refs);
+    if (!match.ok) throw goneError(ref, entry, match.reason);
+    const rebound = registry!.rebind(ref, match.target);
+    try {
+      return { value: await call(rebound.key, token), reResolved: reResolvedNote(ref, match.target) };
+    } catch (err) {
+      if (err instanceof MethodError && err.code === ErrorCodes.StaleRef) throw goneError(ref, rebound);
+      throw err;
+    }
   }
 
   /** Viewport point (CSS px) at the centre of a ref's element, scrolled into view unless scroll is false. */
-  async refPoint(tabId: number, ref: unknown, options: { scroll?: boolean } = {}): Promise<{ x: number; y: number }> {
-    const t = await this.target(tabId, ref);
-    let at: { box: Box; viewport: { width: number; height: number } };
-    try {
-      at = await this.agent(tabId, "refBox", t.id, t.token, options.scroll !== false);
-    } catch (err) {
-      if (err instanceof MethodError && err.code === ErrorCodes.StaleRef) {
-        throw new MethodError(ErrorCodes.StaleRef, `element ${t.label}: ${err.message}`);
-      }
-      throw err;
-    }
+  async refPoint(
+    tabId: number,
+    ref: unknown,
+    options: { scroll?: boolean } = {},
+  ): Promise<{ x: number; y: number; reResolved?: string }> {
+    const { value: at, reResolved } = await this.withRef(tabId, ref, (id, token) =>
+      this.agent<{ box: Box; viewport: { width: number; height: number } }>(
+        tabId,
+        "refBox",
+        id,
+        token,
+        options.scroll !== false,
+      ),
+    );
     const { box, viewport } = at;
     const left = Math.max(box.x, 0);
     const top = Math.max(box.y, 0);
@@ -741,21 +763,19 @@ export class DomDriver implements Driver {
     if (right <= left || bottom <= top) {
       throw outsideViewport(ref as string, box);
     }
-    return { x: round2((left + right) / 2), y: round2((top + bottom) / 2) };
+    const point = { x: round2((left + right) / 2), y: round2((top + bottom) / 2) };
+    return reResolved ? { ...point, reResolved } : point;
   }
 
+  /** Ranked search over a fresh snapshot: no read_page needed first, and refs match read_page's. */
   async find(params: unknown): Promise<FindResult> {
     const p = (params ?? {}) as FindParams;
-    if (p.query !== undefined && typeof p.query !== "string") throw invalid("query must be a string");
-    if (p.role !== undefined && typeof p.role !== "string") throw invalid("role must be a string");
-    if (!p.query?.trim() && !p.role?.trim()) throw invalid("pass a query, a role, or both");
-    const limit = p.limit ?? 20;
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_FIND_LIMIT) {
-      throw invalid(`limit must be an integer from 1 to ${MAX_FIND_LIMIT}`);
-    }
+    const query = findOptions(p);
     const tabId = await this.tabId(p);
-    const { snapshot } = await this.current(tabId);
-    return { tabId, ...findNodes(snapshot, { query: p.query, role: p.role, limit }) };
+    const { snapshot, registry } = await this.snapshot(tabId);
+    const found = findNodes(snapshot, query);
+    registry.markIssued(found.matches.flatMap((m) => [m.ref, m.within].filter((r): r is string => !!r)));
+    return { tabId, ...found };
   }
 
   async formInput(params: unknown): Promise<FormInputResult> {
@@ -768,15 +788,24 @@ export class DomDriver implements Driver {
       (Array.isArray(value) && value.every((v) => typeof v === "string"));
     if (!okValue) throw invalid("value must be a string, number, boolean or array of strings");
     const tabId = await this.tabId(p);
-    const t = await this.target(tabId, p.ref);
-    let out: { value?: string | string[]; checked?: boolean };
+    let done: { value: { value?: string | string[]; checked?: boolean }; reResolved?: string };
     try {
-      out = await this.agent(tabId, "formInput", t.id, t.token, value);
+      done = await this.withRef(tabId, p.ref, (id, token) =>
+        this.agent<{ value?: string | string[]; checked?: boolean }>(tabId, "formInput", id, token, value),
+      );
     } catch (err) {
-      if (err instanceof MethodError && err.code === ErrorCodes.InvalidParams) throw invalid(`form_input on ${p.ref}: ${err.message}`);
+      if (err instanceof MethodError && err.code === ErrorCodes.InvalidParams && !/^ref must|^there is no ref/.test(err.message)) {
+        throw invalid(`form_input on ${p.ref}: ${err.message}`);
+      }
       throw err;
     }
-    return { tabId, ref: p.ref, ...out, inputMode: "synthetic" };
+    return {
+      tabId,
+      ref: p.ref,
+      ...done.value,
+      inputMode: "synthetic",
+      ...(done.reResolved ? { reResolved: done.reResolved } : {}),
+    };
   }
 
   // --- Input -----------------------------------------------------------------------
@@ -798,7 +827,7 @@ export class DomDriver implements Driver {
     ref: unknown,
     what = "point",
     scroll = true,
-  ): Promise<{ x: number; y: number; ref?: string }> {
+  ): Promise<{ x: number; y: number; ref?: string; reResolved?: string }> {
     const label = what === "point" ? "" : `${what} `;
     if (ref !== undefined) {
       if (x !== undefined || y !== undefined) throw invalid(`pass either ${label}x/y or a ${label}ref, not both`);
@@ -883,6 +912,7 @@ export class DomDriver implements Driver {
     }
     const tabId = await this.tabId(p);
     let from = await this.point(tabId, p.fromX, p.fromY, p.fromRef, "from");
+    const firstFrom = from;
     const to = await this.point(tabId, p.toX, p.toY, p.toRef, "to");
     if (p.fromRef !== undefined && p.toRef !== undefined) {
       from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false);
@@ -894,7 +924,7 @@ export class DomDriver implements Driver {
       await this.agent(tabId, "drag", { x: from.x, y: from.y }, { x: to.x, y: to.y }, steps);
     }
     this.pointer(tabId, to.x, to.y, "drag");
-    return { tabId, ...to, inputMode };
+    return { tabId, ...to, inputMode, ...reResolvedOf(firstFrom, to) };
   }
 
   async scroll(params: unknown): Promise<PointerResult> {
@@ -915,17 +945,19 @@ export class DomDriver implements Driver {
     if (typeof p.text !== "string" || p.text === "") throw invalid("text must be a non-empty string");
     if (p.text.length > MAX_TEXT_LENGTH) throw invalid(`text is longer than ${MAX_TEXT_LENGTH} characters`);
     const tabId = await this.tabId(p);
+    let note: { reResolved?: string } = {};
     if (p.ref !== undefined) {
       // Focus the element the way a user would: click it.
       const at = await this.point(tabId, undefined, undefined, p.ref);
+      note = reResolvedOf(at);
       await this.press(tabId, at.x, at.y, "left", 1, 0);
     }
     if (p.text.length <= MAX_TRUSTED_TYPE_LENGTH) {
       await this.assertFocusNotSensitive(tabId);
-      if (await this.viaBidi(tabId, () => typeActions(p.text), false)) return { tabId, inputMode: "trusted" };
+      if (await this.viaBidi(tabId, () => typeActions(p.text), false)) return { tabId, inputMode: "trusted", ...note };
     }
     await this.agent(tabId, "typeText", p.text);
-    return { tabId, inputMode: "synthetic" };
+    return { tabId, inputMode: "synthetic", ...note };
   }
 
   async key(params: unknown): Promise<InputResult> {

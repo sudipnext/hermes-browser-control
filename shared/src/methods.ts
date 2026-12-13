@@ -185,6 +185,11 @@ export interface PointerResult {
   inputMode?: InputMode;
   /** Something worth knowing about the target (Firefox: e.g. a canvas that may ignore synthetic events). */
   note?: string;
+  /**
+   * Set when the ref's element had been replaced (the page re-rendered it) and
+   * the ref was matched to its replacement before acting: says which element.
+   */
+  reResolved?: string;
 }
 
 export interface InputResult {
@@ -194,6 +199,8 @@ export interface InputResult {
    * (WebDriver BiDi). Absent in Chrome (trusted).
    */
   inputMode?: InputMode;
+  /** As in PointerResult: the ref was re-resolved to a replacement element. */
+  reResolved?: string;
 }
 
 // --- Page reading (accessibility tree) ----------------------------------------
@@ -202,6 +209,8 @@ export type ReadPageFilter = "interactive" | "all";
 
 export const DEFAULT_READ_MAX_CHARS = 20_000;
 export const MAX_READ_MAX_CHARS = 200_000;
+/** Nodes a read_page or find snapshot holds at most; past it the tree is cut. */
+export const MAX_READ_ELEMENTS = 20_000;
 
 export interface ReadPageParams {
   tabId?: number;
@@ -209,6 +218,10 @@ export interface ReadPageParams {
   filter?: ReadPageFilter;
   /** Truncate the rendered tree at this many characters (default 20000). */
   maxChars?: number;
+  /** Only the subtree of this ref (e.g. a landmark, form or dialog). */
+  ref?: string;
+  /** Leave out controls outside the viewport. */
+  viewportOnly?: boolean;
 }
 
 export interface ReadPageResult {
@@ -222,11 +235,18 @@ export interface ReadPageResult {
   truncated: boolean;
   /** Frames whose content isn't in the tree (e.g. cross-origin iframes). */
   framesNotExpanded: number;
+  /** Characters of tree returned, and the cap (max_chars) it was cut at. */
+  chars: number;
+  maxChars: number;
+  /** Nodes in the snapshot, and the cap; elementsCapped means the page had more. */
+  elements: number;
+  maxElements: number;
+  elementsCapped: boolean;
 }
 
 export interface FindParams {
   tabId?: number;
-  /** Case-insensitive text matched against names and values. */
+  /** Words to look for in names, values, labels, placeholders and nearby text (ranked). */
   query?: string;
   /** Exact accessibility role, e.g. "button", "link", "textbox". */
   role?: string;
@@ -235,10 +255,16 @@ export interface FindParams {
 }
 
 export interface FindMatch {
-  /** Ref of the matching node, or of its nearest ancestor with one (see `within`). */
+  /** Ref of the matching node; absent for text (see `within`). */
   ref?: string;
   /** Set when the matching node has no ref itself (e.g. text): the nearest ancestor's ref. */
   within?: string;
+  role: string;
+  name: string;
+  /** Controls only: false when the element is outside the viewport (refs scroll it into view). */
+  inViewport?: boolean;
+  /** Text of the surrounding card, row, list item, dialog or form, to tell duplicates apart. */
+  container?: string;
   /** The node as it appears in read_page output. */
   line: string;
 }
@@ -284,6 +310,8 @@ export interface FormInputResult {
   checked?: boolean;
   /** "synthetic" in Firefox (form_input always sets values through the DOM). */
   inputMode?: InputMode;
+  /** As in PointerResult: the ref was re-resolved to a replacement element. */
+  reResolved?: string;
 }
 
 // --- JavaScript and dialogs ------------------------------------------------------
