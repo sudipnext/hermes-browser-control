@@ -10,4 +10,4 @@ What Hermes Agent does with it is up to your Hermes setup: if you configured Her
 
 What it stores in Firefox (local extension storage, never synced or sent anywhere): the sites you approved, your edits to the blocklist, and the "Allow all sites" setting. Removing the add-on deletes them.
 
-Questions: https://github.com/sudipnext/hermes-chrome-control/issues
+Questions: https://github.com/sudipnext/hermes-browser-control/issues

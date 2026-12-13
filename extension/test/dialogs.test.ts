@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ErrorCodes, MethodError, type DialogInfo } from "@hermes-chrome-control/shared";
+import { ErrorCodes, MethodError, type DialogInfo } from "@hermes-browser-control/shared";
 import {
   DebuggerSessions,
   DialogInterrupt,
@@ -72,7 +72,7 @@ describe("DebuggerSessions dialogs", () => {
 
     const err = (await sessions.send(1, "Input.dispatchMouseEvent").catch((e: unknown) => e)) as MethodError;
     expect(err.code).toBe(ErrorCodes.DialogOpen);
-    expect(err.message).toMatch(/JavaScript alert \("hello"\) is open in tab 1.*dialog tool/);
+    expect(err.message).toMatch(/JavaScript alert \("hello"\) is open in tab 1 and blocks the page/);
     // Other tabs are unaffected; handling the dialog is allowed.
     await expect(sessions.send(2, "B")).resolves.toEqual({ ok: "B" });
     await expect(sessions.send(1, "Page.handleJavaScriptDialog", { accept: true })).resolves.toBeTruthy();

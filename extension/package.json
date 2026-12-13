@@ -1,6 +1,6 @@
 {
-  "name": "@hermes-chrome-control/extension",
-  "version": "0.2.2",
+  "name": "@hermes-browser-control/extension",
+  "version": "0.3.0",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -10,6 +10,6 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@hermes-chrome-control/shared": "*"
+    "@hermes-browser-control/shared": "*"
   }
 }

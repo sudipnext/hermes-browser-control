@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MethodError } from "@hermes-chrome-control/shared";
+import { MethodError } from "@hermes-browser-control/shared";
 import { DebuggerSessions, type DebuggeeLike, type DebuggerApi, type DetachListener } from "../src/debugger.js";
 import { imageDimensions } from "../src/image-size.js";
 
@@ -40,6 +40,31 @@ class FakeDebugger implements DebuggerApi {
 }
 
 describe("DebuggerSessions", () => {
+  it("turns on focus emulation once per session, when asked", async () => {
+    const api = new FakeDebugger();
+    const sessions = new DebuggerSessions(api, { pageEvents: true });
+    await sessions.send(1, "A");
+    await sessions.emulateFocus(1);
+    await sessions.emulateFocus(1);
+    expect(api.commands.map(([, m]) => m)).toEqual(["Page.enable", "A", "Emulation.setFocusEmulationEnabled"]);
+    // A new session needs it again.
+    api.external(1, "target_closed");
+    await sessions.emulateFocus(1);
+    expect(api.commands.filter(([, m]) => m === "Emulation.setFocusEmulationEnabled")).toHaveLength(2);
+  });
+
+  it("knows which attach brought up the debugging banner", async () => {
+    const api = new FakeDebugger();
+    const sessions = new DebuggerSessions(api);
+    await sessions.send(1, "A");
+    await sessions.send(2, "B");
+    expect(sessions.showedBanner(1)).toBe(true);
+    expect(sessions.showedBanner(2)).toBe(false);
+    await sessions.detachAll();
+    await sessions.send(2, "C");
+    expect(sessions.showedBanner(2)).toBe(true);
+  });
+
   it("attaches once per tab, even for concurrent commands", async () => {
     const api = new FakeDebugger();
     const sessions = new DebuggerSessions(api);
@@ -62,6 +87,24 @@ describe("DebuggerSessions", () => {
     expect((err as MethodError).code).toBe("debugger_canceled");
     expect(api.attachCalls).toBe(1); // no silent reattach
     await sessions.send(1, "C");
+    expect(api.attachCalls).toBe(2);
+  });
+
+  it("lets the user's Cancel be reported as a takeover instead", async () => {
+    const api = new FakeDebugger();
+    const order: string[] = [];
+    const sessions: DebuggerSessions = new DebuggerSessions(api, {
+      onDetached: (t, r) => {
+        order.push(`detached ${t} ${r}`);
+        sessions.clearCanceled(t);
+      },
+      onEnded: (t) => void order.push(`ended ${t}`),
+    });
+    await sessions.send(1, "A");
+    api.external(1, "canceled_by_user");
+    // onDetached runs first, so it can keep the control bar up before onEnded.
+    expect(order).toEqual(["detached 1 canceled_by_user", "ended 1"]);
+    await sessions.send(1, "B");
     expect(api.attachCalls).toBe(2);
   });
 

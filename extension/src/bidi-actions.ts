@@ -1,7 +1,7 @@
 // WebDriver BiDi input actions (input.performActions) for Firefox's trusted
 // mode: the same clicks, drags, wheel scrolls and key presses Chrome sends
 // over CDP. Coordinates are CSS pixels of the tab's viewport.
-import type { BidiSourceActions, KeyCombo, KeyDefinition, MouseButton } from "@hermes-chrome-control/shared";
+import type { BidiSourceActions, KeyCombo, KeyDefinition, MouseButton } from "@hermes-browser-control/shared";
 
 /** WebDriver's key values for keys that type no character (WebDriver spec, "keyboard actions"). */
 const SPECIAL_KEYS: Record<string, string> = {

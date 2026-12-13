@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { duplexPair, type Duplex } from "node:stream";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EXTENSION_ID, ErrorCodes, LineDecoder, NATIVE_HOST_NAME, encodeLine } from "@hermes-chrome-control/shared";
+import { EXTENSION_ID, ErrorCodes, LineDecoder, NATIVE_HOST_NAME, encodeLine } from "@hermes-browser-control/shared";
 import { BridgeError, NOT_CONNECTED_MESSAGE } from "../src/bridge.js";
 import {
   browserDirs,
@@ -122,6 +122,15 @@ describe("checkHostManifests", () => {
     expect(checks[1]!.fix).toContain("install.sh");
   });
 
+  it("names a host manifest from before the rename", () => {
+    const dir = join(home, ".config/google-chrome/NativeMessagingHosts");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "com.sudipnext.hermes_chrome_control.json"), "{}");
+    const [check] = checkHostManifests(options());
+    expect(check).toMatchObject({ status: "fail" });
+    expect(check!.detail).toContain("found only com.sudipnext.hermes_chrome_control.json, from before the rename");
+  });
+
   it("fails on a manifest for another extension ID", () => {
     writeManifest(".config/google-chrome", { origin: "chrome-extension://abc/" });
     expect(checkHostManifests(options())[0]).toMatchObject({ status: "fail" });
@@ -237,22 +246,34 @@ describe("checkHermes", () => {
   it("fails without a config, with the hermes mcp add command as the fix", () => {
     const check = checkHermes(options());
     expect(check.status).toBe("fail");
-    expect(check.fix).toBe(`hermes mcp add chrome-control --command "${process.execPath}" --args "/opt/hcc/current/mcp-server.js"`);
+    expect(check.fix).toBe(`hermes mcp add browser-control --command "${process.execPath}" --args "/opt/hcc/current/mcp-server.js"`);
   });
 
   it("finds the entry, and honours HERMES_HOME", () => {
     writeFileSync(`${home}/x.js`, "");
-    writeConfig(`mcp_servers:\n  chrome-control:\n    command: ${process.execPath}\n    args: ["${home}/x.js"]\n    enabled: true\nother: 1\n`);
+    writeConfig(`mcp_servers:\n  browser-control:\n    command: ${process.execPath}\n    args: ["${home}/x.js"]\n    enabled: true\nother: 1\n`);
     expect(checkHermes(options())).toMatchObject({ status: "ok" });
     expect(checkHermes(options({ env: { HERMES_HOME: join(home, "elsewhere") } }))).toMatchObject({ status: "fail" });
   });
 
   it("flags a disabled entry and one pointing at a missing script", () => {
-    writeConfig(`mcp_servers:\n  chrome-control:\n    command: ${process.execPath}\n    args: ["${home}/x.js"]\n    enabled: false\n`);
+    writeConfig(`mcp_servers:\n  browser-control:\n    command: ${process.execPath}\n    args: ["${home}/x.js"]\n    enabled: false\n`);
     writeFileSync(`${home}/x.js`, "");
     expect(checkHermes(options())).toMatchObject({ status: "warn" });
-    writeConfig(`mcp_servers:\n  chrome-control:\n    command: ${process.execPath}\n    args:\n      - /gone/mcp-server.js\n`);
+    writeConfig(`mcp_servers:\n  browser-control:\n    command: ${process.execPath}\n    args:\n      - /gone/mcp-server.js\n`);
     expect(checkHermes(options()).detail).toContain("/gone/mcp-server.js");
+  });
+
+  it("asks to re-register an entry under its name from before the rename", () => {
+    writeFileSync(`${home}/x.js`, "");
+    const entry = (name: string) => `  ${name}:\n    command: ${process.execPath}\n    args: ["${home}/x.js"]\n`;
+    writeConfig(`mcp_servers:\n${entry("chrome-control")}`);
+    const old = checkHermes(options());
+    expect(old).toMatchObject({ status: "warn" });
+    expect(old.detail).toContain("old name 'chrome-control'");
+    expect(old.fix).toBe(`hermes mcp remove chrome-control && hermes mcp add browser-control --command "${process.execPath}" --args "/opt/hcc/current/mcp-server.js"`);
+    writeConfig(`mcp_servers:\n${entry("browser-control")}${entry("chrome-control")}`);
+    expect(checkHermes(options())).toMatchObject({ status: "warn", fix: "hermes mcp remove chrome-control" });
   });
 
   it("fails when only other servers are configured", () => {

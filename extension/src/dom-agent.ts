@@ -8,7 +8,9 @@
 // Element refs: every element the tree mentions gets a number, kept in a
 // registry in this world. The registry has a random token; a new document
 // gets a new registry (and token), which is how refs go stale on navigation.
-import { OVERLAY_HOST_ATTRIBUTE, sensitiveFieldReason } from "@hermes-chrome-control/shared";
+import { OVERLAY_HOST_ATTRIBUTE, sensitiveFieldReason } from "@hermes-browser-control/shared";
+import { checkActionable, type Actionability, type ActionabilityOptions } from "./actionability.js";
+import { effectsProbe, type ProbeOptions, type ProbeResult } from "./effects-probe.js";
 import { INTERACTIVE_ROLES, type AXNode, type AXProperty, type Box } from "./ax-tree.js";
 import {
   DIALOG_EVENT,
@@ -552,6 +554,8 @@ function snapshot(): DomSnapshot {
       };
       const value = valueOf(el, role);
       if (value !== undefined) node.value = { value };
+      const description = squash(el.getAttribute("placeholder") ?? el.getAttribute("title") ?? "");
+      if (description) node.description = { value: clip(description, MAX_TEXT) };
       nodes.push(node);
       parentNode.childIds!.push(node.nodeId);
       if (INTERACTIVE_ROLES.has(role) || isFocusable(el)) {
@@ -606,7 +610,15 @@ function snapshot(): DomSnapshot {
   };
 
   const frame = buildFrame(document);
-  return { token: registry.token, url: location.href, title: document.title, frame, boxes, viewport: viewport() };
+  return {
+    token: registry.token,
+    url: location.href,
+    title: document.title,
+    frame,
+    boxes,
+    viewport: viewport(),
+    ...(count >= MAX_NODES ? { capped: true } : {}),
+  };
 }
 
 /** The token of this document's registry (a different one means the page navigated). */
@@ -615,6 +627,12 @@ function token(): string {
 }
 
 /** Centre point and field info of a ref's element, scrolled into view first unless scroll is false. */
+/** The element behind a ref, or null when it is gone or the page navigated (wait_for looks it up from the same world). */
+function refElement(id: number, tok: string): Element | null {
+  if (tok !== registry.token) return null;
+  return registry.els.get(id)?.deref() ?? null;
+}
+
 function refBox(id: number, tok: string, scroll: boolean): { box: Box; viewport: { width: number; height: number } } {
   const el = element(id, tok);
   if (scroll) {
@@ -758,8 +776,8 @@ function fileInputFor(el: Element): HTMLInputElement | null {
 function untrustedFile(): never {
   fail(
     "untrusted",
-    "this opens a file chooser, which synthetic input (Firefox) can't do: ask the user to pick the file, " +
-      'or run this step in Chrome (browser: "chrome") or with Firefox in trusted mode',
+    "this click opens a file chooser, which synthetic input (Firefox) can't drive; the user must pick the file, " +
+      "or the step must run in Chrome or in Firefox's trusted mode",
   );
 }
 
@@ -1252,12 +1270,74 @@ function formInput(id: number, tok: string, value: string | number | boolean | s
     fire();
     return { value: field.value };
   }
-  fail("invalid", `form_input works on select, checkbox, radio, input and textarea elements, not ${describe()}; use click or type instead`);
+  const host = editableHost(el);
+  if (host) {
+    // Replace everything: select the contents, then insert like typing (beforeinput/input fire).
+    const text = String(value);
+    host.focus({ preventScroll: true });
+    const doc = host.ownerDocument;
+    const sel = doc.getSelection();
+    if (sel) {
+      const range = doc.createRange();
+      range.selectNodeContents(host);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    if (text) insertIntoEditable(host, text);
+    else {
+      let done = false;
+      try {
+        done = doc.execCommand("delete", false);
+      } catch {
+        done = false;
+      }
+      if (!done) {
+        host.textContent = "";
+        inputEvent(host, "input", "deleteContentBackward", null);
+      }
+    }
+    if (squash(host.innerText) !== squash(text) && sel && sel.rangeCount && !host.contains(sel.getRangeAt(0).startContainer)) {
+      // No selection inside the host (e.g. a hidden frame): set the text directly.
+      host.textContent = text;
+      inputEvent(host, "input", "insertReplacementText", text);
+    }
+    return { value: host.innerText.replace(/\n$/, "") };
+  }
+  fail(
+    "invalid",
+    `form_input works on select, checkbox, radio, input, textarea and contenteditable elements, not ${describe()}; use click or type instead`,
+  );
+}
+
+// --- Targets --------------------------------------------------------------------------
+
+/** Elements matching a CSS selector (top document), in document order, with ids. */
+function selectorHits(selector: string, max: number): Array<{ key: number; tag: string; text?: string }> {
+  let found: Element[];
+  try {
+    found = Array.from(document.querySelectorAll(selector));
+  } catch {
+    fail("invalid", `${JSON.stringify(selector)} is not a valid CSS selector`);
+  }
+  return found.slice(0, max).map((el) => {
+    const text = squash((el as HTMLElement).innerText ?? el.textContent ?? "");
+    return { key: idOf(el), tag: el.localName, ...(text ? { text: clip(text, 80) } : {}) };
+  });
+}
+
+/** The actionability checks (actionability.ts) on an element from the latest snapshot. */
+function actionable(id: number, tok: string, opts: ActionabilityOptions): Promise<Actionability> {
+  return checkActionable(element(id, tok), opts);
 }
 
 // --- Dialogs ------------------------------------------------------------------------
 
 /** Dialogs the MAIN-world patch reported since the last call. */
+/** The effects probe (effects-probe.ts), with this agent's element ids and document token. */
+function probeEffects(options: ProbeOptions): ProbeResult {
+  return { ...effectsProbe(options, idOf), token: registry.token };
+}
+
 function takeDialogs(): DialogRecord[] {
   return registry.dialogs.splice(0);
 }
@@ -1272,6 +1352,7 @@ const api = {
   snapshot,
   token,
   refBox,
+  refElement,
   click,
   mouseMove,
   scroll,
@@ -1280,7 +1361,10 @@ const api = {
   pressKeys,
   focusedField,
   formInput,
+  selectorHits,
+  actionable,
   takeDialogs,
+  probeEffects,
 };
 
 export type DomAgent = typeof api;

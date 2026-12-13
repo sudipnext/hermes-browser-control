@@ -5,6 +5,9 @@ import {
   ErrorCodes,
   HERMES_GROUP_TITLE,
   MAX_NAVIGATION_TIMEOUT_MS,
+  hermesGroupTitle,
+  isHermesGroupTitle,
+  taskLabel,
   MethodError,
   type NavigateParams,
   type NavigateResult,
@@ -13,8 +16,10 @@ import {
   type TabCreateResult,
   type TabIdParams,
   type TabInfo,
+  type TabsFinishParams,
+  type TabsFinishResult,
   type TabsListResult,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 
 // The slice of the chrome.* API this module uses, so tests can fake it.
 export interface ChromeTab {
@@ -57,7 +62,7 @@ export interface ChromeLike {
     onRemoved: EventLike<TabRemovedListener>;
   };
   tabGroups: {
-    query(query: { title?: string }): Promise<ChromeTabGroup[]>;
+    query(query: { title?: string; windowId?: number }): Promise<ChromeTabGroup[]>;
     update(groupId: number, props: { title?: string; color?: "orange" }): Promise<unknown>;
   };
   windows: {
@@ -100,7 +105,9 @@ export function normalizeUrl(input: string): string {
   if (!ALLOWED_SCHEMES.has(url.protocol)) {
     throw new MethodError(
       ErrorCodes.InvalidParams,
-      `URL scheme ${url.protocol} is not allowed; use http, https, file or data URLs`,
+      `URL scheme ${url.protocol} is not allowed`,
+      undefined,
+      { next: "Use an http, https, file or data URL." },
     );
   }
   return url.href;
@@ -224,6 +231,16 @@ export interface TabControllerOptions {
 export class TabController {
   /** Serialises tabs.create so two calls can't each create a "Hermes" group. */
   private createQueue: Promise<unknown> = Promise.resolve();
+  /**
+   * Tabs the agent opened with tab_create, and whether tabs.finish keeps
+   * them. In memory: the open native port keeps the background alive for
+   * the whole session.
+   */
+  private readonly created = new Map<number, { keep: boolean }>();
+  /** The task label (taskLabel()), "" for none. */
+  private task = "";
+  /** The task label changed (for the control bar). */
+  onTaskChange?: (task: string) => void;
   private readonly startTimeoutMs: number;
   private readonly historyStartTimeoutMs: number;
 
@@ -235,10 +252,37 @@ export class TabController {
     this.historyStartTimeoutMs = options.historyStartTimeoutMs ?? DEFAULT_HISTORY_START_TIMEOUT_MS;
   }
 
+  /** The tab closed (the service worker's tabs.onRemoved). */
+  forget(tabId: number): void {
+    this.created.delete(tabId);
+  }
+
+  /** The current task label ("" for none). */
+  get taskLabel(): string {
+    return this.task;
+  }
+
+  /** Whether the agent opened this tab with tab_create. */
+  isAgentCreated(tabId: number): boolean {
+    return this.created.has(tabId);
+  }
+
   private async hermesGroups(): Promise<ChromeTabGroup[]> {
-    const groups = await this.api.tabGroups.query({ title: HERMES_GROUP_TITLE });
-    // query() matches title patterns; keep exact matches only.
-    return groups.filter((g) => g.title === HERMES_GROUP_TITLE);
+    // "Hermes", or "Hermes · <task>". query()'s title is a pattern, so filter here.
+    const groups = await this.api.tabGroups.query({});
+    return groups.filter((g) => isHermesGroupTitle(g.title));
+  }
+
+  /** Set the task label and retitle every Hermes group. */
+  private async setTask(task: string): Promise<void> {
+    const label = taskLabel(task);
+    if (label === this.task) return;
+    this.task = label;
+    const title = hermesGroupTitle(label);
+    for (const group of await this.hermesGroups()) {
+      await this.api.tabGroups.update(group.id, { title }).catch(() => {});
+    }
+    this.onTaskChange?.(label);
   }
 
   private async hermesTabs(): Promise<ChromeTab[]> {
@@ -255,13 +299,13 @@ export class TabController {
     try {
       tab = await this.api.tabs.get(tabId);
     } catch {
-      throw new MethodError(ErrorCodes.TabNotFound, `no tab with id ${tabId}`);
+      throw new MethodError(ErrorCodes.TabNotFound, `there is no tab ${tabId} (it was closed, or the id is wrong)`);
     }
     const groupIds = new Set((await this.hermesGroups()).map((g) => g.id));
     if (!groupIds.has(tab.groupId)) {
       throw new MethodError(
         ErrorCodes.TabNotAllowed,
-        `tab ${tabId} is not in the "${HERMES_GROUP_TITLE}" tab group; only tabs in that group can be controlled`,
+        `tab ${tabId} is not in the "${HERMES_GROUP_TITLE}" tab group, and only tabs in that group can be controlled`,
       );
     }
     return tab;
@@ -292,6 +336,10 @@ export class TabController {
   private async createNow(params: TabCreateParams | undefined): Promise<TabCreateResult> {
     const url = params?.url === undefined ? undefined : normalizeUrl(params.url);
     const timeoutMs = clampTimeout(params?.timeoutMs);
+    if (params?.task !== undefined && typeof params.task !== "string") {
+      throw new MethodError(ErrorCodes.InvalidParams, "task must be a string");
+    }
+    if (typeof params?.task === "string") await this.setTask(params.task);
     const [group] = await this.hermesGroups();
     const watcher = new LoadWatcher(this.api);
     try {
@@ -308,16 +356,22 @@ export class TabController {
       }
       const tabId = tab.id;
       if (tabId === undefined) throw new Error("Chrome created a tab without an id");
+      this.created.set(tabId, { keep: params?.keep === true });
       let groupCreated = false;
       if (group) {
         await this.api.tabs.group({ tabIds: tabId, groupId: group.id });
       } else {
         const groupId = await this.api.tabs.group({ tabIds: tabId });
-        await this.api.tabGroups.update(groupId, { title: HERMES_GROUP_TITLE, color: HERMES_GROUP_COLOR });
+        await this.api.tabGroups.update(groupId, { title: hermesGroupTitle(this.task), color: HERMES_GROUP_COLOR });
         groupCreated = true;
       }
       const outcome = url === undefined ? "loaded" : await watcher.wait(tabId, timeoutMs);
-      if (outcome === "closed") throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed while loading`);
+      if (outcome === "closed") {
+        throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed while loading`, undefined, {
+          next: "Open the page again with tab_create.",
+          effect: "partial",
+        });
+      }
       return { tab: toInfo(await this.api.tabs.get(tabId)), loaded: outcome === "loaded", groupCreated };
     } finally {
       watcher.dispose();
@@ -329,6 +383,50 @@ export class TabController {
     await this.hermesTab(tabId);
     await this.api.tabs.remove(tabId);
     return { closed: tabId };
+  }
+
+  /**
+   * The task is done: close the tabs the agent opened, except those created
+   * with keep or listed in params.keep. Tabs the user moved into the group
+   * are left alone. Without kept tabs the task label is cleared.
+   */
+  async finish(params: unknown): Promise<TabsFinishResult> {
+    const keepList = (params as TabsFinishParams | undefined)?.keep;
+    if (keepList !== undefined && (!Array.isArray(keepList) || keepList.some((id) => !Number.isInteger(id)))) {
+      throw new MethodError(ErrorCodes.InvalidParams, "keep must be a list of tab ids");
+    }
+    const keepIds = new Set(keepList ?? []);
+    const inGroup = await this.hermesTabs();
+    const inGroupIds = new Set(inGroup.map((t) => t.id));
+    for (const id of keepIds) {
+      if (!inGroupIds.has(id)) {
+        throw new MethodError(ErrorCodes.TabNotFound, `tab ${id} in keep is not in the "${HERMES_GROUP_TITLE}" group`, undefined, {
+          next: "Call tabs_list for the current tab ids and call tabs_finish again; nothing was closed.",
+        });
+      }
+    }
+    const result: TabsFinishResult = { closed: [], kept: [], notOwned: [] };
+    for (const tab of inGroup) {
+      const id = tab.id!;
+      const owned = this.created.get(id);
+      if (!owned && !keepIds.has(id)) result.notOwned.push(toInfo(tab));
+      else if (owned?.keep || keepIds.has(id)) {
+        if (owned) owned.keep = true;
+        result.kept.push(toInfo(tab));
+      } else {
+        try {
+          await this.api.tabs.remove(id);
+        } catch {
+          // Closed meanwhile.
+        }
+        this.created.delete(id);
+        result.closed.push(id);
+      }
+    }
+    // Created tabs that left the group are no longer the agent's to close.
+    for (const id of [...this.created.keys()]) if (!inGroupIds.has(id)) this.created.delete(id);
+    if (result.kept.length === 0 && result.notOwned.length === 0) await this.setTask("");
+    return result;
   }
 
   async select(params: unknown): Promise<TabInfo> {
@@ -351,9 +449,14 @@ export class TabController {
     if (pick) return pick;
     throw new MethodError(
       ErrorCodes.InvalidParams,
-      tabs.length === 0
-        ? `no tabs in the "${HERMES_GROUP_TITLE}" group; create one with tab_create`
-        : "several Hermes tabs could be meant; pass tabId",
+      tabs.length === 0 ? `there are no tabs in the "${HERMES_GROUP_TITLE}" group` : "several Hermes tabs could be meant",
+      undefined,
+      {
+        next:
+          tabs.length === 0
+            ? "Open a tab with tab_create."
+            : "Pass tabId (tabs_list shows the ids), or call tab_select to make one active.",
+      },
     );
   }
 
@@ -376,12 +479,16 @@ export class TabController {
         await (delta < 0 ? this.api.tabs.goBack(tabId) : this.api.tabs.goForward(tabId));
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
-        throw new MethodError(ErrorCodes.InvalidParams, `no page to go ${delta < 0 ? "back" : "forward"} to (${reason})`);
+        throw new MethodError(ErrorCodes.InvalidParams, `there is no page to go ${delta < 0 ? "back" : "forward"} to (${reason})`, undefined, {
+          next: "Load the page you want with navigate and a url.",
+        });
       }
       return;
     }
     if (results[0]?.result === false) {
-      throw new MethodError(ErrorCodes.InvalidParams, `no page to go ${delta < 0 ? "back" : "forward"} to`);
+      throw new MethodError(ErrorCodes.InvalidParams, `there is no page to go ${delta < 0 ? "back" : "forward"} to`, undefined, {
+        next: "Load the page you want with navigate and a url.",
+      });
     }
   }
 
@@ -396,7 +503,9 @@ export class TabController {
     const url = p.url === undefined ? undefined : normalizeUrl(p.url);
     if (url?.startsWith("data:")) {
       // chrome.tabs.update silently ignores data: URLs.
-      throw new MethodError(ErrorCodes.InvalidParams, "Chrome only opens data: URLs in a new tab; use tab_create");
+      throw new MethodError(ErrorCodes.InvalidParams, "Chrome only opens data: URLs in a new tab", undefined, {
+        next: "Open it with tab_create instead of navigate.",
+      });
     }
     const tab = await this.resolveTab(p.tabId);
     const tabId = tab.id!;
@@ -412,7 +521,9 @@ export class TabController {
       } catch (err) {
         if (err instanceof MethodError) throw err;
         const message = err instanceof Error ? err.message : String(err);
-        throw new MethodError(ErrorCodes.InvalidParams, `navigation failed: ${message}`);
+        throw new MethodError(ErrorCodes.InvalidParams, `navigation failed: ${message}`, undefined, {
+          next: "Check the URL; for a site that won't load, tell the user.",
+        });
       }
       const historyStep = p.action === "back" || p.action === "forward";
       const outcome = await watcher.wait(
@@ -421,11 +532,16 @@ export class TabController {
         historyStep ? this.historyStartTimeoutMs : this.startTimeoutMs,
       );
       if (outcome === "closed") {
-        throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed during navigation`);
+        throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed during navigation`, undefined, {
+          next: "Open the page again with tab_create.",
+          effect: "partial",
+        });
       }
       if (outcome === "not_started") {
         const what = historyStep ? `no page to go ${p.action} to` : "Chrome did not start the navigation";
-        throw new MethodError(ErrorCodes.InvalidParams, what);
+        throw new MethodError(ErrorCodes.InvalidParams, what, undefined, {
+          next: historyStep ? "Load the page you want with navigate and a url." : "Check the URL and try again; if it still doesn't load, tell the user.",
+        });
       }
       return { tab: toInfo(await this.api.tabs.get(tabId)), loaded: outcome === "loaded" };
     } finally {

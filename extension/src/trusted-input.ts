@@ -13,7 +13,7 @@ import {
   type BidiLocateResult,
   type BidiSourceActions,
   type InputMode,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 
 /** Ask the native host something; rejects with a MethodError. */
 export type HostRequest = (method: string, params?: unknown, timeoutMs?: number) => Promise<unknown>;
@@ -153,9 +153,9 @@ export class TrustedInput {
         }
         throw new MethodError(
           ErrorCodes.Internal,
-          `trusted input (WebDriver BiDi) failed and may have run partway, so it wasn't repeated: ${
-            err instanceof Error ? err.message : String(err)
-          }. Check the page (screenshot) before retrying.`,
+          `trusted input (WebDriver BiDi) failed and wasn't repeated: ${err instanceof Error ? err.message : String(err)}`,
+          undefined,
+          { next: "Check the page with read_page or get_text before retrying.", effect: "partial" },
         );
       }
     }

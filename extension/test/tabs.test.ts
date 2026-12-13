@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { MethodError } from "@hermes-chrome-control/shared";
+import { MethodError } from "@hermes-browser-control/shared";
 import { createHandlers, dispatch } from "../src/handlers.js";
 import {
   TabController,
@@ -245,6 +245,62 @@ describe("TabController", () => {
     expect(results.filter((r) => r.groupCreated)).toHaveLength(1);
   });
 
+  it("shows the task label in the group title and still finds the group", async () => {
+    fresh();
+    const labels: string[] = [];
+    tabs.onTaskChange = (task) => labels.push(task);
+    const first = await tabs.create({ task: "Filing expense report" });
+    expect([...chrome.groupMap.values()][0]).toMatchObject({ title: "Hermes · Filing expense report" });
+    expect(tabs.taskLabel).toBe("Filing expense report");
+    // The retitled group is still the Hermes group.
+    const second = await tabs.create({});
+    expect(second.groupCreated).toBe(false);
+    expect((await tabs.list()).tabs.map((t) => t.id)).toEqual([first.tab.id, second.tab.id]);
+    // A new label retitles it; a long one is cut.
+    await tabs.create({ task: "Comparing prices for noise cancelling headphones across three stores" });
+    expect([...chrome.groupMap.values()][0]!.title).toBe("Hermes · Comparing prices for noise cancelling…");
+    expect(chrome.groupMap.size).toBe(1);
+    await expectCode(tabs.create({ task: 5 }), "invalid_params");
+    expect(labels).toEqual(["Filing expense report", "Comparing prices for noise cancelling…"]);
+  });
+
+  it("tabs_finish closes the tabs the agent opened, except kept ones and the user's", async () => {
+    fresh();
+    const report = await tabs.create({ keep: true, task: "Report" });
+    const scratch = await tabs.create({});
+    const listed = await tabs.create({});
+    // The user dragged one of their own tabs into the group.
+    const users = chrome.addTab({ groupId: [...chrome.groupMap.keys()][0]! });
+    await expectCode(tabs.finish({ keep: [999] }), "tab_not_found");
+    expect(chrome.tabMap.size).toBe(4);
+
+    const result = await tabs.finish({ keep: [listed.tab.id] });
+    expect(result.closed).toEqual([scratch.tab.id]);
+    expect(result.kept.map((t) => t.id)).toEqual([report.tab.id, listed.tab.id]);
+    expect(result.notOwned.map((t) => t.id)).toEqual([users.id]);
+    expect([...chrome.tabMap.keys()].sort()).toEqual([report.tab.id, listed.tab.id, users.id].sort());
+    // Kept tabs stay open: the label stays with them.
+    expect(tabs.taskLabel).toBe("Report");
+
+    // A later finish keeps them still (listed is now marked keep).
+    expect((await tabs.finish({})).closed).toEqual([]);
+    await expectCode(tabs.finish({ keep: "1" }), "invalid_params");
+  });
+
+  it("tabs_finish clears the label when nothing stays and forgets closed tabs", async () => {
+    fresh();
+    const a = await tabs.create({ task: "Quick lookup" });
+    const b = await tabs.create({});
+    expect(tabs.isAgentCreated(a.tab.id)).toBe(true);
+    await tabs.close({ tabId: b.tab.id });
+    tabs.forget(b.tab.id);
+    expect(tabs.isAgentCreated(b.tab.id)).toBe(false);
+    const result = await tabs.finish(undefined);
+    expect(result).toEqual({ closed: [a.tab.id], kept: [], notOwned: [] });
+    expect(tabs.taskLabel).toBe("");
+    expect(chrome.tabMap.size).toBe(0);
+  });
+
   it("waits for a created tab's URL to load", async () => {
     fresh();
     const result = await tabs.create({ url: "data:text/html,hello" });
@@ -332,7 +388,7 @@ describe("TabController", () => {
     await expectCode(tabs.navigate({ tabId: tab.id, url: "https://a/", action: "back" }), "invalid_params");
     await expectCode(tabs.navigate({ tabId: tab.id, url: "javascript:alert(1)" }), "invalid_params");
     await expectCode(tabs.navigate({ tabId: tab.id, action: "sideways" }), "invalid_params");
-    await expect(tabs.navigate({ tabId: tab.id, url: "data:text/html,hi" })).rejects.toThrow("use tab_create");
+    await expect(tabs.navigate({ tabId: tab.id, url: "data:text/html,hi" })).rejects.toMatchObject({ code: "invalid_params", next: expect.stringContaining("tab_create") });
     await expectCode(tabs.create({ url: "chrome://settings" }), "invalid_params");
   });
 

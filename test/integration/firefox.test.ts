@@ -73,7 +73,7 @@ describe.skipIf(!firefoxAvailable)("Firefox through the MCP server", () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [mcpServerEntry],
-      env: { ...(process.env as Record<string, string>), HERMES_CHROME_CONTROL_SOCKET_FIREFOX: firefox.socketPath, HERMES_CHROME_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none` },
+      env: { ...(process.env as Record<string, string>), HERMES_BROWSER_CONTROL_SOCKET_FIREFOX: firefox.socketPath, HERMES_BROWSER_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none` },
       stderr: "pipe",
     });
     transport.stderr?.on("data", (d) => (stderr += d));
@@ -207,7 +207,7 @@ describe.skipIf(!firefoxAvailable)("Firefox: the first status doesn't wait on a 
     await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
     const port = (silent.address() as AddressInfo).port;
     expect(firefox.install().status).toBe(0);
-    await firefox.launch({ env: { HERMES_CHROME_CONTROL_BIDI: `ws://127.0.0.1:${port}` } });
+    await firefox.launch({ env: { HERMES_BROWSER_CONTROL_BIDI: `ws://127.0.0.1:${port}` } });
     // Not waitForReady: its pings would start the check, and status must be the first ping.
     const deadline = Date.now() + 30_000;
     while (!existsSync(firefox.socketPath)) {
@@ -219,8 +219,8 @@ describe.skipIf(!firefoxAvailable)("Firefox: the first status doesn't wait on a 
       args: [mcpServerEntry],
       env: {
         ...(process.env as Record<string, string>),
-        HERMES_CHROME_CONTROL_SOCKET_FIREFOX: firefox.socketPath,
-        HERMES_CHROME_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none`,
+        HERMES_BROWSER_CONTROL_SOCKET_FIREFOX: firefox.socketPath,
+        HERMES_BROWSER_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none`,
       },
     });
     client = new Client({ name: "slow-bidi-test", version: "0" });
@@ -268,8 +268,8 @@ describe.skipIf(!firefoxAvailable || !chromeAvailable)("Chrome and Firefox conne
       args: [mcpServerEntry],
       env: {
         ...(process.env as Record<string, string>),
-        HERMES_CHROME_CONTROL_SOCKET_CHROME: chrome.socketPath,
-        HERMES_CHROME_CONTROL_SOCKET_FIREFOX: firefox.socketPath,
+        HERMES_BROWSER_CONTROL_SOCKET_CHROME: chrome.socketPath,
+        HERMES_BROWSER_CONTROL_SOCKET_FIREFOX: firefox.socketPath,
       },
     });
     client = new Client({ name: "both-test", version: "0" });

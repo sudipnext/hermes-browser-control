@@ -13,7 +13,7 @@ import {
   isResponse,
   MethodError,
   type RequestId,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import type { Logger } from "./log.js";
 import { listenUnixSocket, type ListeningSocket } from "./socket.js";
 
@@ -90,7 +90,8 @@ export async function startHost(options: HostOptions): Promise<Host> {
       sendToExtension(forwarded);
     } catch (err) {
       const code = err instanceof FrameTooLargeError ? ErrorCodes.MessageTooLarge : ErrorCodes.Internal;
-      sendToClient(socket, errorResponse(message.id, code, (err as Error).message));
+      // Nothing reached the browser: the request never left the host.
+      sendToClient(socket, errorResponse(message.id, code, (err as Error).message, undefined, { effect: "none" }));
       return;
     }
     pending.set(hostId, { client: socket, clientId: message.id });
@@ -118,7 +119,8 @@ export async function startHost(options: HostOptions): Promise<Host> {
         (result) => sendToExtension({ id, result: result ?? null }),
         (err: unknown) => {
           const code = err instanceof MethodError ? err.code : ErrorCodes.Internal;
-          sendToExtension(errorResponse(id, code, err instanceof Error ? err.message : String(err)));
+          const hint = err instanceof MethodError ? { next: err.next, effect: err.effect } : {};
+          sendToExtension(errorResponse(id, code, err instanceof Error ? err.message : String(err), undefined, hint));
         },
       );
     } else {

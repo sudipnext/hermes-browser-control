@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Widget</title>
+<style>
+  body { font: 14px sans-serif; margin: 0; padding: 8px; }
+  input, button { font: inherit; }
+</style>
+</head>
+<body>
+<label>Email <input id="email" type="email" autocomplete="off"></label>
+<button id="subscribe" type="button">Subscribe</button>
+<p id="status" role="status"></p>
+<script>
+  // Used by iframe.html. Every click and its email value are posted to the
+  // parent (which records them in window.state.frameEvents).
+  const name = new URLSearchParams(location.search).get("name") ?? "child";
+  window.state = { clicks: 0 };
+  document.getElementById("subscribe").addEventListener("click", () => {
+    state.clicks++;
+    const email = document.getElementById("email").value;
+    document.getElementById("status").textContent = `Subscribed ${email || "(no email)"}`;
+    parent.postMessage({ fixture: "iframe-child", frame: name, event: "subscribe", email }, "*");
+  });
+</script>
+</body>
+</html>

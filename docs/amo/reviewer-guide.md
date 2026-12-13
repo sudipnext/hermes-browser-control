@@ -1,6 +1,6 @@
 # Reviewer guide (full version)
 
-Browser Control for Hermes Agent lets Hermes Agent, an AI agent the user runs on their own computer, use Firefox for them: open tabs, read pages, click and type. The add-on is one part of an open source project (MIT): https://github.com/sudipnext/hermes-chrome-control. It talks only to a native messaging host that the project's installer puts on the user's machine; it makes no network requests of its own.
+Browser Control for Hermes Agent lets Hermes Agent, an AI agent the user runs on their own computer, use Firefox for them: open tabs, read pages, click and type. The add-on is one part of an open source project (MIT): https://github.com/sudipnext/hermes-browser-control. It talks only to a native messaging host that the project's installer puts on the user's machine; it makes no network requests of its own.
 
 ## Build from source
 
@@ -17,7 +17,7 @@ Version numbers: the source zip is release `vX.Y.Z`, and the listed add-on is `X
 
 ## Permissions
 
-- nativeMessaging: the only channel to Hermes. The add-on connects to the native host `com.sudipnext.hermes_chrome_control` that the installer registers; the host relays requests from the user's Hermes Agent over a local Unix socket (mode 0600).
+- nativeMessaging: the only channel to Hermes. The add-on connects to the native host `com.sudipnext.hermes_browser_control` that the installer registers; the host relays requests from the user's Hermes Agent over a local Unix socket (mode 0600).
 - tabs: list, open, navigate, activate and close the tabs of the "Hermes" tab group, and capture the visible tab for the agent's screenshot tool.
 - tabGroups: create the "Hermes" tab group and check group membership. The agent only sees and acts on tabs in that group; every request is checked against it.
 - scripting: inject the control bar and pointer overlay (overlay.js) and the page agent (dom-agent.js) into Hermes tabs, to read the page (accessibility tree, text) and dispatch the agent's clicks and keystrokes.
@@ -34,16 +34,16 @@ Without the native host the add-on does nothing, and the toolbar popup shows "Di
 
 1. Install the native host and the command line tool (Linux or macOS, Node.js 20+ on PATH):
 
-       curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash -s -- --no-open --no-hermes
+       curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/install.sh | bash -s -- --no-open --no-hermes
 
    `--no-open` stops it from opening the project's self-hosted copy of the add-on in Firefox (it has the same add-on ID), `--no-hermes` skips registering with Hermes Agent.
 2. Load the submitted add-on (about:debugging, This Firefox, Load Temporary Add-on, its manifest.json or the .xpi) and allow it to access all sites in about:addons if Firefox asks.
-3. Run `~/.local/bin/hermes-chrome-control doctor`. With Firefox running, its "extension (Firefox)" check reads "connected, version X.Y.Z.N" (the installer's host is X.Y.Z; doctor counts that as the same release), and the toolbar popup shows "Connected".
+3. Run `~/.local/bin/hermes-browser-control doctor`. With Firefox running, its "extension (Firefox)" check reads "connected, version X.Y.Z.N" (the installer's host is X.Y.Z; doctor counts that as the same release), and the toolbar popup shows "Connected".
 4. Drive it without Hermes Agent through the MCP server it ships, with the MCP Inspector:
 
-       npx @modelcontextprotocol/inspector node ~/.local/share/hermes-chrome-control/current/mcp-server.js
+       npx @modelcontextprotocol/inspector node ~/.local/share/hermes-browser-control/current/mcp-server.js
 
    In the Inspector, call `tab_create` with `{"url": "https://example.com", "browser": "firefox"}`: a "Hermes" tab group appears with the page, the pointer and the control bar. Then try `screenshot`, `read_page`, and `click` with a `ref` from `read_page`: the click waits for you to answer the approval prompt in the control bar. Stop in the control bar cancels the agent's requests.
 5. With Hermes Agent installed, run the installer without `--no-hermes` and ask Hermes to "open example.com in Firefox and take a screenshot".
 
-Uninstall: `curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/uninstall.sh | bash`
+Uninstall: `curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/uninstall.sh | bash`

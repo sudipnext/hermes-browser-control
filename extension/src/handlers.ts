@@ -9,7 +9,8 @@ import {
   type Response,
   type BrowserName,
   type InputMode,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
+import type { DevtoolsReader } from "./devtools.js";
 import type { InputController } from "./input.js";
 import type { PageReader } from "./page-reader.js";
 import type { PageScripts } from "./scripting.js";
@@ -21,6 +22,7 @@ export type Handler = (params: unknown) => unknown | Promise<unknown>;
 export type InputHandlers = Pick<InputController, "screenshot" | "click" | "mouseMove" | "drag" | "scroll" | "type" | "key">;
 export type ReaderHandlers = Pick<PageReader, "read" | "find" | "getText" | "formInput">;
 export type ScriptHandlers = Pick<PageScripts, "evaluate" | "dialog">;
+export type DevtoolsHandlers = Pick<DevtoolsReader, "console" | "network">;
 
 export interface HandlerContext {
   version: string;
@@ -37,6 +39,10 @@ export interface HandlerContext {
   input?: InputHandlers;
   reader?: ReaderHandlers;
   scripts?: ScriptHandlers;
+  /** wait_for (wait-for.ts). */
+  waiter?: { waitFor(params: unknown): Promise<unknown> };
+  /** read_console and read_network (Chrome only). */
+  devtools?: DevtoolsHandlers;
 }
 
 export function createHandlers(context: HandlerContext): Map<string, Handler> {
@@ -62,6 +68,7 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
     handlers.set(Methods.TabClose, (p) => tabs.close(p));
     handlers.set(Methods.TabSelect, (p) => tabs.select(p));
     handlers.set(Methods.Navigate, (p) => tabs.navigate(p));
+    handlers.set(Methods.TabsFinish, (p) => tabs.finish(p));
   }
   const input = context.input;
   if (input) {
@@ -85,6 +92,13 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
     handlers.set(Methods.Evaluate, (p) => scripts.evaluate(p));
     handlers.set(Methods.Dialog, (p) => scripts.dialog(p));
   }
+  const waiter = context.waiter;
+  if (waiter) handlers.set(Methods.WaitFor, (p) => waiter.waitFor(p));
+  const devtools = context.devtools;
+  if (devtools) {
+    handlers.set(Methods.ReadConsole, (p) => devtools.console(p));
+    handlers.set(Methods.ReadNetwork, (p) => devtools.network(p));
+  }
   return handlers;
 }
 
@@ -101,13 +115,15 @@ export async function dispatch(
   const request: Request = message;
   const handler = handlers.get(request.method);
   if (!handler) {
-    return errorResponse(request.id, ErrorCodes.MethodNotFound, `unknown method: ${request.method}`);
+    return errorResponse(request.id, ErrorCodes.MethodNotFound, `this extension version has no method ${request.method}`);
   }
   try {
     const result = await handler(request.params);
     return { id: request.id, result: result ?? null };
   } catch (err) {
-    if (err instanceof MethodError) return errorResponse(request.id, err.code, err.message, err.data);
+    if (err instanceof MethodError) {
+      return errorResponse(request.id, err.code, err.message, err.data, { next: err.next, effect: err.effect });
+    }
     const message = err instanceof Error ? err.message : String(err);
     return errorResponse(request.id, ErrorCodes.Internal, message);
   }

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Projects</title>
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  .card { border: 1px solid #ccc; border-radius: 6px; padding: 8px 12px; margin: 8px 0; max-width: 360px; }
+  .card h2 { font-size: 18px; margin: 0 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Projects</h1>
+  <section aria-label="Project list">
+    <article class="card" data-project="Alpha">
+      <h2>Alpha project</h2>
+      <p>Owner: Ada. 12 open tasks.</p>
+      <button type="button">Edit</button>
+      <button type="button">Delete</button>
+    </article>
+    <article class="card" data-project="Beta">
+      <h2>Beta project</h2>
+      <p>Owner: Grace. 3 open tasks.</p>
+      <button type="button">Edit</button>
+      <button type="button">Delete</button>
+    </article>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  // The buttons have identical names; only the enclosing card tells them
+  // apart.
+  window.state = { deleted: [], edited: [] };
+  for (const card of document.querySelectorAll(".card")) {
+    const project = card.dataset.project;
+    const [edit, del] = card.querySelectorAll("button");
+    edit.addEventListener("click", () => state.edited.push(project));
+    del.addEventListener("click", () => {
+      state.deleted.push(project);
+      card.remove();
+      document.getElementById("status").textContent = `Deleted ${project}`;
+    });
+  }
+</script>
+</body>
+</html>

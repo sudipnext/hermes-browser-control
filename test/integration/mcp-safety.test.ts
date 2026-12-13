@@ -149,7 +149,7 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [mcpServerEntry],
-      env: { ...(process.env as Record<string, string>), HERMES_CHROME_CONTROL_SOCKET: browser.socketPath },
+      env: { ...(process.env as Record<string, string>), HERMES_BROWSER_CONTROL_SOCKET: browser.socketPath },
       stderr: "pipe",
     });
     transport.stderr?.on("data", (d) => (serverStderr += d));
@@ -220,7 +220,7 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
 
   it("refuses blocked sites, including rules the user adds in the popup", async () => {
     const paypal = await callExpectingError("navigate", { tabId, url: "https://www.paypal.com/signin" });
-    expect(paypal).toMatch(/^opening https:\/\/www\.paypal\.com\/signin is refused: .*blocklist.*\[site_blocked\]$/s);
+    expect(paypal).toMatch(/^Opening https:\/\/www\.paypal\.com\/signin is refused: .*blocklist.*Next: Don't retry.*\[site_blocked\]$/s);
     expect(await callExpectingError("tab_create", { url: "chrome://settings" })).toMatch(/\[site_blocked\]/);
     // The tab stayed where it was.
     expect((await call("tabs_list")).tabs.find((t: { id: number }) => t.id === tabId).url).toBe(pageUrl);
@@ -249,10 +249,10 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     const cc = await refOf("Card number");
 
     expect(await callExpectingError("type", { tabId, ref: pw, text: "hunter2" })).toMatch(
-      /refusing to type into a password field: ask the user to fill this field themselves \[sensitive_field\]/,
+      /^Hermes doesn't type into a password field\. Nothing was typed\. Next: Ask the user to fill this field themselves.*\[sensitive_field\]$/,
     );
     expect(await callExpectingError("form_input", { tabId, ref: cc, value: "4111111111111111" })).toMatch(
-      /payment card field \(autocomplete=cc-number\): ask the user to fill this field.*\[sensitive_field\]/,
+      /payment card field \(autocomplete=cc-number\)\. The field was not changed\. Next: Ask the user to fill this field.*\[sensitive_field\]/,
     );
     expect(await cdp.evaluate(pageUrl, "[pw.value, cc.value]")).toEqual(["", ""]);
 
@@ -269,7 +269,7 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     expect((await call("js", { tabId, code: "'x'.repeat(500)", max_chars: 100 })).truncated).toBe(true);
     expect(await callExpectingError("js", { tabId, code: "throw new Error('boom')" })).toMatch(/threw: Error: boom.*\[script_error\]/s);
     expect(await callExpectingError("js", { tabId, code: "new Promise(() => {})", timeoutMs: 200 })).toMatch(
-      /did not finish within 200 ms \[script_error\]/,
+      /did not finish within 200 ms\. .*\[script_error\]$/,
     );
   });
 
@@ -290,11 +290,11 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     expect(JSON.parse(textOf(handled))).toMatchObject({ action: "dismiss", handled: { type: "alert", message: "Saved!" } });
     expect(await poll(() => cdp.evaluate(pageUrl, "window.alerted === true"), (v) => v, "the page to continue")).toBe(true);
     expect((await callRaw("screenshot", { tabId })).isError).toBeFalsy();
-    expect(await callExpectingError("dialog", { tabId, action: "dismiss" })).toMatch(/no JavaScript dialog is open/);
+    expect(await callExpectingError("dialog", { tabId, action: "dismiss" })).toMatch(/No JavaScript dialog is open/);
   });
 
   it("answers a prompt() with text", async () => {
-    const asked = await call("js", { tabId, code: "window.answer = prompt('Your name?', 'nobody')" });
+    const asked = await call("js", { tabId, mode: "write", code: "window.answer = prompt('Your name?', 'nobody')" });
     expect(asked).toMatchObject({ dialog: { type: "prompt", message: "Your name?", defaultPrompt: "nobody" } });
     await call("dialog", { tabId, action: "accept", text: "Grace" });
     expect(await poll(() => cdp.evaluate(pageUrl, "window.answer"), (v) => v === "Grace", "the answer")).toBe("Grace");

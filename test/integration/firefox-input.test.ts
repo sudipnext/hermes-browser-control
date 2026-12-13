@@ -11,6 +11,8 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mcpServerEntry, sleep } from "./harness.js";
 import { TestFirefox, firefoxAvailable } from "./firefox.js";
+import { FORM_PAGE } from "./form-fixture.js";
+import { SHOP_PAGE } from "./shop-fixture.js";
 
 const INPUT_PAGE = `<!doctype html>
 <title>Input test</title>
@@ -183,6 +185,8 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
       else if (path === "/read") res.end(READ_PAGE(otherOrigin));
       else if (path === "/frame") res.end(FRAME_PAGE);
       else if (path === "/react") res.end(REACT_PAGE);
+      else if (path === "/shop") res.end(SHOP_PAGE);
+      else if (path === "/signup") res.end(FORM_PAGE);
       else res.end(`<!doctype html><title>Page ${path}</title><h1>${path}</h1>`);
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -194,13 +198,13 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(install.status, install.stderr).toBe(0);
     // Synthetic input only: the host doesn't look for WebDriver BiDi (the
     // trusted mode has its own suite, firefox-trusted.test.ts).
-    await firefox.launch({ env: { HERMES_CHROME_CONTROL_BIDI: "off" } });
+    await firefox.launch({ env: { HERMES_BROWSER_CONTROL_BIDI: "off" } });
     await firefox.waitForReady();
 
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [mcpServerEntry],
-      env: { ...(process.env as Record<string, string>), HERMES_CHROME_CONTROL_SOCKET_FIREFOX: firefox.socketPath, HERMES_CHROME_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none` },
+      env: { ...(process.env as Record<string, string>), HERMES_BROWSER_CONTROL_SOCKET_FIREFOX: firefox.socketPath, HERMES_BROWSER_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none` },
       stderr: "pipe",
     });
     transport.stderr?.on("data", (d) => (stderr += d));
@@ -229,6 +233,7 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     const at = await centre("#btn");
     const clicked = await call("click", at);
     expect(clicked).toMatchObject({ tabId, inputMode: "synthetic" });
+    expect(clicked.settled).toMatch(/^quiet after \d+ ms$/);
     expect(clicked.x).toBeCloseTo(80, 0);
     expect(clicked.y).toBeCloseTo(40, 0);
     expect(await page("state")).toMatchObject({ clicks: 1, trusted: false });
@@ -236,6 +241,8 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(await page("({ clicks: state.clicks, dblclicks: state.dblclicks })")).toEqual({ clicks: 3, dblclicks: 1 });
     await call("click", { ...at, button: "right" });
     expect(await page("state.contextmenus")).toBe(1);
+    // The effects report works on Firefox too (the click only counts, so nothing visible changed).
+    expect(textOf(await callRaw("click", at))).toMatch(/- target: button "[^"]*"( e\d+)? \(unchanged\)\n- No visible change detected\./);
   });
 
   it("types into the input, replaces it with ctrl+a, and submits with Enter", async () => {
@@ -300,6 +307,7 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     const first = await callRaw("click", at);
     expect(first.isError, textOf(first)).toBeFalsy();
     expect(textOf(first)).toMatch(/JavaScript confirm opened in tab \d+: "Really\?".*Firefox didn't block the page: it was dismissed/s);
+    expect(textOf(first)).toMatch(/- dialog opened: confirm "Really\?"\. Firefox answered it at once \(dismissed\)/);
     expect(await page("state.confirmed")).toBe(false);
     const handled = await call("dialog", { action: "accept" });
     expect(handled).toMatchObject({ armed: true, handled: { type: "confirm", message: "Really?", answered: "dismissed" } });
@@ -317,7 +325,7 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
   it("reads the page as a compact tree with refs", async () => {
     await open("/read");
     tree = await readPage();
-    expect(tree).toMatch(new RegExp(`^Page: Read test\nURL: ${url.replace(/[.?]/g, "\\$&")}\n\\(tab ${tabId}, \\d+ refs, 1 frame\\(s\\) not expanded\\)`));
+    expect(tree).toMatch(new RegExp(`^Page: Read test\nURL: ${url.replace(/[.?]/g, "\\$&")}\n\\(tab ${tabId}, \\d+ refs, \\d+ of max 20000 chars, \\d+ elements \\(cap 20000\\), 1 frame\\(s\\) not expanded\\)`));
     expect(tree).toMatch(/navigation "Main" \[e\d+\]/);
     expect(tree).toMatch(/link "Pricing" \[e\d+\] url=http:\/\/127\.0\.0\.1:\d+\/next/);
     expect(tree).toMatch(/heading "Reading fixture" level=1/);
@@ -340,8 +348,9 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(interactive).toMatch(/button "Go"/);
     expect(interactive).not.toMatch(/Filler paragraph/);
     const cut = await readPage({ max_chars: 300 });
-    expect(cut).toMatch(/truncated/);
-    expect(cut.length).toBeLessThan(600);
+    expect(cut).toMatch(/truncated: showing .* Narrow it: filter "interactive"/);
+    // The tree (between the header and the note) stays within max_chars.
+    expect(cut.split("\n\n")[1]!.split("\n").slice(0, -1).join("\n").length).toBeLessThanOrEqual(300);
     tree = await readPage();
   });
 
@@ -355,20 +364,111 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(await page("window.frameClicks")).toBe(1);
   });
 
+  it("a labeled screenshot lists refs drawn on the image that click the right element", async () => {
+    const shot = await callRaw("screenshot", { labels: true });
+    expect(shot.isError, textOf(shot)).toBeFalsy();
+    expect(shot.content[0]?.type).toBe("image");
+    const block = shot.content[2];
+    const listing = block?.type === "text" ? block.text : "";
+    expect(listing).toMatch(/^Labels \(\d+\)\. Act by ref/);
+    const go = listing.match(/^\[\d+\] ref=(e\d+) button "Go"/m)?.[1];
+    expect(go, listing).toBe(refOf(tree, /button "Go"/));
+    expect(listing).not.toMatch(/Hidden button|Zero/);
+    const went = await page("window.went");
+    await call("click", { ref: go });
+    expect(await page("window.went")).toBe(went + 1);
+  });
+
   it("form_input sets a select and a checkbox", async () => {
     expect(await call("form_input", { ref: refOf(tree, /combobox/), value: "Green" })).toMatchObject({ value: "g", inputMode: "synthetic" });
     expect(await page("color.value")).toBe("g");
-    expect(await call("form_input", { ref: refOf(tree, /checkbox "I agree"/), value: true })).toMatchObject({ checked: true });
+    const agreed = await callRaw("form_input", { ref: refOf(tree, /checkbox "I agree"/), value: true });
+    expect(JSON.parse((agreed.content[0] as { text: string }).text)).toMatchObject({ checked: true });
+    expect(textOf(agreed)).toMatch(/- target: checkbox "I agree" e\d+, checked \(unchecked -> checked\)/);
     expect(await page("agree.checked")).toBe(true);
-    expect(await callError("form_input", { ref: "e999", value: "x" })).toMatch(/unknown ref e999.*\[invalid_params\]/s);
+    expect(await callError("form_input", { ref: "e999", value: "x" })).toMatch(/no ref e999.*\[invalid_params\]/s);
   });
 
   it("refs go stale after navigation", async () => {
     const pricing = refOf(tree, /link "Pricing"/);
-    await call("click", { ref: pricing });
+    const clicked = await call("click", { ref: pricing });
     url = `${origin}/next`;
+    // Settling waited for the navigation the click started.
+    expect(clicked.settled).toMatch(/^navigation after \d+ ms$/);
+    expect((await call("tabs_list", { tabId: undefined })).tabs[0].url).toBe(url);
     await poll(async () => (await call("tabs_list", { tabId: undefined })).tabs[0].url, (u) => u === url, "the navigation");
     expect(await callError("click", { ref: pricing })).toMatch(/stale.*\[stale_ref\]/s);
+  });
+
+  it("finds without read_page, keeps refs, and re-resolves a re-rendered button", async () => {
+    await open("/shop");
+    const found = await call("find", { query: "add to cart" });
+    const carts = found.matches.filter((m: { name: string }) => m.name === "Add to cart");
+    expect(carts.map((m: { container: string }) => m.container)).toEqual(["Blue mug $12", "Red mug $9"]);
+    expect((await call("find", { query: "you@example.com" })).matches[0]).toMatchObject({ role: "textbox", name: "Email" });
+    const red = carts[1].ref;
+    expect(await readPage()).toContain(`button "Add to cart" [${red}]`);
+
+    await page("render()");
+    const clicked = await call("click", { ref: red });
+    expect(clicked.reResolved).toMatch(new RegExp(`^${red} was re-resolved: .*button "Add to cart" in "Red mug \\$9"`));
+    expect(await page("cart")).toEqual(["red"]);
+    expect((await call("click", { ref: red })).reResolved).toBeUndefined();
+
+    await page("(products.length = 0, render())");
+    expect(await callError("click", { ref: red })).toMatch(/no button "Add to cart" is on the page now\..*\[stale_ref\]/s);
+  });
+
+  it("acts on targets: ambiguous, within, covered, form_input on a contenteditable", async () => {
+    await open("/shop");
+    expect(await callError("click", { target: { text: "Add to cart" } })).toMatch(
+        /^2 elements match target .*in "Blue mug \$12"; .*in "Red mug \$9"\. Nothing was clicked\..*\[ambiguous_target\]$/,
+    );
+    expect(await call("click", { target: { text: "Add to cart", within: "Red mug" } })).toMatchObject({ role: "button", name: "Add to cart" });
+    expect(await page("cart")).toEqual(["red"]);
+
+    await page("cover()");
+    expect(await callError("click", { target: { text: "Subscribe" } })).toMatch(/<div#banner "We use cookies"> is on top of it.*\[target_covered\]$/);
+    await page("document.getElementById('banner').remove()");
+    expect(await page("cart")).toEqual(["red"]);
+
+    expect(await call("form_input", { target: { label: "Message" }, value: "Hello there" })).toMatchObject({ name: "Message", value: "Hello there" });
+    expect(await page("document.getElementById('message').textContent")).toBe("Hello there");
+    expect(await page("edits.length > 0")).toBe(true);
+    expect(await call("form_input", { target: { label: "Email" }, value: "ada@example.com" })).toMatchObject({ value: "ada@example.com" });
+  });
+
+  it("batch fills the form in one call and stops at a dialog Firefox answered", async () => {
+    await open("/signup");
+    const filled = await callRaw("batch", {
+      steps: [
+        { tool: "type", args: { target: { label: "Full name" }, text: "Ann Lee" } },
+        { tool: "form_input", args: { target: { label: "Email" }, value: "ann@example.com" } },
+        { tool: "form_input", args: { target: { role: "combobox", name: "Country" }, value: "Nepal" } },
+        { tool: "click", args: { target: { role: "radio", name: "Pro" } } },
+        { tool: "form_input", args: { target: { label: "I accept the terms" }, value: true } },
+        { tool: "click", args: { target: { role: "button", name: "Create account" } } },
+        { tool: "wait_for", args: { text: "Welcome, Ann Lee", timeoutMs: 5000 } },
+      ],
+    });
+    expect(filled.isError, textOf(filled)).toBeFalsy();
+    const [steps, effects] = filled.content.map((c) => (c.type === "text" ? c.text : ""));
+    expect(steps).toMatch(/^Batch on tab \d+: all 7 steps ran\./);
+    expect(effects).toMatch(/^Effects/);
+    expect(await page("window.submitted")).toEqual({ name: "Ann Lee", email: "ann@example.com", country: "np", plan: "pro", terms: true });
+
+    const stopped = await callRaw("batch", {
+      steps: [
+        { tool: "click", args: { target: { text: "Clear form" } } },
+        { tool: "type", args: { target: { label: "Email" }, text: "never@example.com" } },
+      ],
+    });
+    expect(stopped.isError, textOf(stopped)).toBeFalsy();
+    expect(textOf(stopped)).toMatch(
+      /stopped after step 1 of 2: it opened a JavaScript confirm "Clear the form\?" \(Firefox answered it at once: dismissed\); step 2 skipped\. The page isn't blocked/,
+    );
+    expect(textOf(stopped)).toMatch(/2\. type: skipped/);
+    expect(await page("email.value")).toBe("ann@example.com");
   });
 
   it("updates a React-style controlled input when typing by ref", async () => {

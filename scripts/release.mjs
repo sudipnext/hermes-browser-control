@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // `npm run release`: package a release into dist-release/.
 //
-//   hermes-chrome-control-<version>.tar.gz            extension + bundled host and MCP server + installers
-//   hermes-chrome-control-extension-<version>.zip     the unpacked Chrome extension only
-//   hermes-chrome-control-firefox-<version>.zip       the Firefox add-on, unsigned
-//   hermes-chrome-control-firefox-<version>.xpi       the Firefox add-on signed by Mozilla (--sign-firefox)
+//   hermes-browser-control-<version>.tar.gz            extension + bundled host and MCP server + installers
+//   hermes-browser-control-extension-<version>.zip     the unpacked Chrome extension only
+//   hermes-browser-control-firefox-<version>.zip       the Firefox add-on, unsigned
+//   hermes-browser-control-firefox-<version>.xpi       the Firefox add-on signed by Mozilla (--sign-firefox)
 //   updates.json                                       Firefox's update manifest for the signed add-on
 //   install.sh, uninstall.sh                           the installers, for curl | bash
 //   SHA256SUMS                                         checksums of all of the above
@@ -90,7 +90,7 @@ function copyExtension(from, to) {
 }
 
 const WEB_EXT = "web-ext@10.9.0";
-const repo = process.env.GITHUB_REPOSITORY ?? "sudipnext/hermes-chrome-control";
+const repo = process.env.GITHUB_REPOSITORY ?? "sudipnext/hermes-browser-control";
 
 /**
  * Sign the Firefox add-on folder on AMO (unlisted: Mozilla signs it, nothing
@@ -131,7 +131,7 @@ function signFirefox(sourceDir, artifactsDir) {
 
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
-const name = `hermes-chrome-control-${version}`;
+const name = `hermes-browser-control-${version}`;
 const stage = mkdtempSync(join(tmpdir(), "hcc-release-"));
 try {
   const pkg = join(stage, name);
@@ -152,8 +152,8 @@ try {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const tarball = join(outDir, `${name}.tar.gz`);
-  const zip = join(outDir, `hermes-chrome-control-extension-${version}.zip`);
-  const firefoxZip = join(outDir, `hermes-chrome-control-firefox-${version}.zip`);
+  const zip = join(outDir, `hermes-browser-control-extension-${version}.zip`);
+  const firefoxZip = join(outDir, `hermes-browser-control-firefox-${version}.zip`);
   execFileSync("tar", ["-czf", tarball, "-C", stage, name]);
   execFileSync("zip", ["-qrX", zip, "."], { cwd: join(pkg, "extension") });
   execFileSync("zip", ["-qrX", firefoxZip, "."], { cwd: join(pkg, "extension-firefox") });
@@ -168,7 +168,7 @@ try {
     const signed = signFirefox(join(pkg, "extension-firefox"), join(stage, "signed"));
     if (signed) {
       const geckoId = JSON.parse(readFileSync(join(pkg, "extension-firefox/manifest.json"), "utf8")).browser_specific_settings.gecko.id;
-      const xpiName = `hermes-chrome-control-firefox-${version}.xpi`;
+      const xpiName = `hermes-browser-control-firefox-${version}.xpi`;
       const xpi = join(outDir, xpiName);
       cpSync(signed, xpi);
       // Firefox checks the manifest's update_url (releases/latest) for this.

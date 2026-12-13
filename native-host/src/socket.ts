@@ -1,7 +1,7 @@
 import { chmodSync, lstatSync, statSync, unlinkSync } from "node:fs";
 import { createConnection, type Server } from "node:net";
 
-export { defaultSocketPath } from "@hermes-chrome-control/shared/socket-path";
+export { defaultSocketPath } from "@hermes-browser-control/shared/socket-path";
 
 export class HostAlreadyRunningError extends Error {
   constructor(readonly socketPath: string) {

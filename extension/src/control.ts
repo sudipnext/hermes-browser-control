@@ -10,22 +10,21 @@
 //   the one after that runs normally.
 import {
   ErrorCodes,
+  MethodError,
   Methods,
   errorResponse,
   isRequest,
   type Response,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 
 /** Methods that never touch a page: not held by Pause or failed by Stop. */
 const EXEMPT = new Set<string>([Methods.Ping]);
 
 export const STOPPED_MESSAGE =
-  "stopped by user: the user pressed Stop in Chrome, ending Hermes's control of the browser. " +
-  "Don't retry on your own; ask the user how to continue.";
+  "stopped by user: the user pressed Stop, ending Hermes's control of the browser";
 
 export const PAUSED_MESSAGE =
-  "paused by user: the user paused Hermes in Chrome, so this call did not run. " +
-  "Wait for them to press Resume (ask them if you need to), then try again.";
+  "paused by user: the user paused Hermes, so this call did not run";
 
 /**
  * How long a request waits on a pause before it fails with paused_by_user:
@@ -60,6 +59,7 @@ interface Pending {
 export class AgentControl {
   private paused = false;
   private stopUnreported = false;
+  private stops = 0;
   private readonly pending = new Set<Pending>();
   private readonly waiting: Array<() => void> = [];
   private readonly maxPauseWaitMs: number;
@@ -70,6 +70,13 @@ export class AgentControl {
 
   get state(): AgentControlState {
     return { paused: this.paused, pending: this.pending.size };
+  }
+
+  /** The method of the newest request running or waiting, or null when idle. */
+  get current(): string | null {
+    let method: string | null = null;
+    for (const entry of this.pending) method = entry.method;
+    return method;
   }
 
   /**
@@ -124,6 +131,36 @@ export class AgentControl {
     }
   }
 
+  /** How many times Stop was pressed; a long request remembers it to notice a Stop later. */
+  get stopCount(): number {
+    return this.stops;
+  }
+
+  /**
+   * Between the steps of a long request (batch): throws stopped_by_user if
+   * Stop was pressed since `since` (a stopCount), and waits out a pause like
+   * a new request would (failing with paused_by_user after the same wait).
+   */
+  async checkpoint(since: number): Promise<void> {
+    const stopped = () => new MethodError(ErrorCodes.StoppedByUser, STOPPED_MESSAGE);
+    if (this.stops !== since) throw stopped();
+    if (!this.paused) return;
+    const held = await new Promise<boolean>((release) => {
+      const timer = setTimeout(() => {
+        const i = this.waiting.indexOf(wake);
+        if (i >= 0) this.waiting.splice(i, 1);
+        release(false);
+      }, this.maxPauseWaitMs);
+      const wake = () => {
+        clearTimeout(timer);
+        release(true);
+      };
+      this.waiting.push(wake);
+    });
+    if (this.stops !== since) throw stopped();
+    if (!held) throw new MethodError(ErrorCodes.PausedByUser, PAUSED_MESSAGE);
+  }
+
   pause(): void {
     if (this.paused) return;
     this.paused = true;
@@ -139,6 +176,7 @@ export class AgentControl {
 
   async stop(): Promise<void> {
     this.stopUnreported = true;
+    this.stops++;
     this.paused = false;
     for (const entry of this.pending) {
       entry.settle(

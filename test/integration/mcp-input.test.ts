@@ -1,7 +1,7 @@
 // Screenshots and input end to end: MCP client -> mcp-server -> native host ->
 // extension -> chrome.debugger, against a local HTTP page in headless Chrome
 // for Testing. The window is 1000x700 CSS px at devicePixelRatio 2, so
-// screenshots are downscaled (2000 device px -> 1568) and every click goes
+// screenshots are downscaled (2000x1400 device px -> ~1.15 MP) and every click goes
 // through the full coordinate mapping. Page state is checked with
 // Runtime.evaluate over a separate DevTools connection.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -133,7 +133,7 @@ describe.skipIf(!chromeAvailable)("screenshots and input against Chrome", () => 
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [mcpServerEntry],
-      env: { ...(process.env as Record<string, string>), HERMES_CHROME_CONTROL_SOCKET: browser.socketPath },
+      env: { ...(process.env as Record<string, string>), HERMES_BROWSER_CONTROL_SOCKET: browser.socketPath },
       stderr: "pipe",
     });
     transport.stderr?.on("data", (d) => (serverStderr += d));
@@ -163,8 +163,10 @@ describe.skipIf(!chromeAvailable)("screenshots and input against Chrome", () => 
     // CDP reports the visual viewport unrounded; the DOM rounds it.
     expect(meta.viewport.width).toBeCloseTo(viewport.w, -0.5);
     expect(meta.viewport.height).toBeCloseTo(viewport.h, -0.5);
-    // Long side capped at 1568; scale = image px per CSS px.
-    expect(Math.max(meta.width, meta.height)).toBe(1568);
+    // Fits the token budget (long side <= 1568, <= 1.15 MP); scale = image px per CSS px.
+    expect(Math.max(meta.width, meta.height)).toBeLessThanOrEqual(1568);
+    expect(meta.width * meta.height).toBeLessThanOrEqual(1_150_000);
+    expect(meta.width * meta.height).toBeGreaterThan(1_100_000);
     expect(meta.scale).toBeCloseTo(meta.width / viewport.w, 3);
     expect(meta.scale).toBeLessThan(2);
   });
@@ -261,7 +263,7 @@ describe.skipIf(!chromeAvailable)("screenshots and input against Chrome", () => 
     expect(JSON.stringify(outside.content)).toMatch(/outside the screenshot.*invalid_params/);
     const badKey = await callRaw("key", { keys: "ctrl+nope" });
     expect(badKey.isError).toBe(true);
-    expect(JSON.stringify(badKey.content)).toMatch(/unknown key/);
+    expect(JSON.stringify(badKey.content)).toMatch(/Unknown key/);
   });
 
   it("waits", async () => {
@@ -270,12 +272,11 @@ describe.skipIf(!chromeAvailable)("screenshots and input against Chrome", () => 
     expect(Date.now() - started).toBeGreaterThanOrEqual(190);
   });
 
-  it("refuses to screenshot a background tab instead of activating it", async () => {
+  it("screenshots a background tab without activating it", async () => {
     const other = (await call("tab_create", { url: `${pageUrl}?background` })).tab.id;
     const started = Date.now();
-    const result = await callRaw("screenshot", { tabId });
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toMatch(/tab_hidden/);
+    const { meta } = await screenshot({ tabId });
+    expect(meta.tabId).toBe(tabId);
     expect(Date.now() - started).toBeLessThan(5_000);
     // The new tab stays in front.
     const tabs = (await call("tabs_list")).tabs as { id: number; active: boolean }[];

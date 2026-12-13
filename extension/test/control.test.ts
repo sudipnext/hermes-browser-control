@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { ErrorCodes, type Response } from "@hermes-chrome-control/shared";
+import { ErrorCodes, type Response } from "@hermes-browser-control/shared";
 import { AgentControl } from "../src/control.js";
-import { OverlayManager } from "../src/overlay-manager.js";
+import { OverlayManager, POINTER_WAIT_MS } from "../src/overlay-manager.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -62,6 +62,23 @@ describe("AgentControl", () => {
     expect(control.state).toEqual({ paused: false, pending: 0 });
   });
 
+  it("reports the newest pending method as current, null when idle", async () => {
+    const control = new AgentControl();
+    expect(control.current).toBeNull();
+    const a = deferred<Response>();
+    const b = deferred<Response>();
+    const first = control.run({ id: 1, method: "input.click" }, () => a.promise);
+    const second = control.run({ id: 2, method: "page.read" }, () => b.promise);
+    await tick();
+    expect(control.current).toBe("page.read");
+    b.resolve(ok(2));
+    await second;
+    expect(control.current).toBe("input.click");
+    a.resolve(ok(1));
+    await first;
+    expect(control.current).toBeNull();
+  });
+
   it("Stop during a pause cancels the queued requests without running them, and clears the pause", async () => {
     const control = new AgentControl();
     control.pause();
@@ -79,7 +96,7 @@ describe("AgentControl", () => {
     control.pause();
     const exec = vi.fn(async () => ok(1));
     const held = await control.run({ id: 1, method: "click" }, exec);
-    expect(held).toMatchObject({ id: 1, error: { code: ErrorCodes.PausedByUser, message: expect.stringMatching(/Resume/) } });
+    expect(held).toMatchObject({ id: 1, error: { code: ErrorCodes.PausedByUser, message: expect.stringMatching(/^paused by user/) } });
     expect(exec).not.toHaveBeenCalled();
     expect(control.state).toEqual({ paused: true, pending: 0 });
     // A later Resume doesn't run it; new requests run again.
@@ -100,7 +117,13 @@ describe("OverlayManager", () => {
         return {};
       }),
     };
-    const overlay = new OverlayManager(api, () => ({ active: true, paused: false, approval: null, allowAllSites: false }));
+    const overlay = new OverlayManager(api, () => ({
+      active: true,
+      paused: false,
+      approval: null,
+      allowAllSites: false,
+      activity: "Clicking",
+    }));
     return { api, sent, overlay };
   }
 
@@ -110,7 +133,10 @@ describe("OverlayManager", () => {
     overlay.add(5);
     expect(await overlay.ensure(5)).toBe(true);
     expect(api.inject).toHaveBeenCalledOnce();
-    expect(sent[0]).toEqual([5, { type: "hermes:overlay-state", controlled: true, active: true, paused: false, approval: null, allowAllSites: false }]);
+    expect(sent[0]).toEqual([
+      5,
+      { type: "hermes:overlay-state", controlled: true, active: true, paused: false, approval: null, allowAllSites: false, activity: "Clicking" },
+    ]);
     overlay.navigated(5);
     await overlay.ensure(5);
     expect(api.inject).toHaveBeenCalledTimes(2);
@@ -170,7 +196,64 @@ describe("OverlayManager", () => {
     await tick();
     expect(sent.map(([, m]) => (m as { type: string }).type)).toEqual(["hermes:overlay-state", "hermes:pointer"]);
     overlay.remove(5);
-    expect(sent.at(-1)).toEqual([5, { type: "hermes:overlay-state", controlled: false, active: true, paused: false, approval: null, allowAllSites: false }]);
+    expect(sent.at(-1)).toEqual([
+      5,
+      { type: "hermes:overlay-state", controlled: false, active: true, paused: false, approval: null, allowAllSites: false, activity: "Clicking" },
+    ]);
     expect(overlay.isControlled(5)).toBe(false);
+  });
+
+  it("resolves a pointer move when the page says the pointer arrived", async () => {
+    const { overlay, api } = setup();
+    overlay.add(5);
+    await overlay.ensure(5);
+    const arrived = deferred<{}>();
+    api.send.mockImplementationOnce(() => arrived.promise);
+    let done = false;
+    const moving = overlay.pointer(5, { type: "hermes:pointer", x: 10, y: 20, action: "click" }).then(() => (done = true));
+    await tick();
+    expect(done).toBe(false);
+    arrived.resolve({ arrived: true });
+    await moving;
+    expect(done).toBe(true);
+  });
+
+  it("never holds an action longer than POINTER_WAIT_MS, nor for a missing page listener", async () => {
+    const { overlay, api } = setup();
+    overlay.add(5);
+    await overlay.ensure(5);
+    vi.useFakeTimers();
+    try {
+      api.send.mockImplementationOnce(() => new Promise(() => {})); // never answers
+      let done = false;
+      const moving = overlay.pointer(5, { type: "hermes:pointer", x: 1, y: 2, action: "move" }).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(POINTER_WAIT_MS - 1);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await moving;
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    api.send.mockImplementationOnce(() => Promise.reject(new Error("Receiving end does not exist")));
+    await overlay.pointer(5, { type: "hermes:pointer", x: 1, y: 2, action: "move" });
+  });
+
+  it("doesn't wait for the pointer while the overlay is still being injected", async () => {
+    const { overlay, api, sent } = setup();
+    let finish!: () => void;
+    api.inject.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+    overlay.add(5);
+    await overlay.pointer(5, { type: "hermes:pointer", x: 1, y: 2, action: "click" });
+    expect(sent).toEqual([]);
+    // Shown once the overlay is there.
+    finish();
+    await tick();
+    expect(sent.map(([, m]) => (m as { type: string }).type)).toEqual(["hermes:overlay-state", "hermes:pointer"]);
+    // After a navigation the next document has to be injected again first.
+    overlay.navigated(5);
+    api.inject.mockImplementationOnce(() => new Promise<void>(() => {}));
+    api.send.mockImplementationOnce(() => new Promise(() => {}));
+    await overlay.pointer(5, { type: "hermes:pointer", x: 1, y: 2, action: "click" });
   });
 });

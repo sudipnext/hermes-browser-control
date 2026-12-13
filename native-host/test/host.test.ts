@@ -12,7 +12,7 @@ import {
   NativeMessageDecoder,
   encodeLine,
   encodeNativeMessage,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import { startHost, type Host } from "../src/host.js";
 import { HostAlreadyRunningError, removeStaleSocket } from "../src/socket.js";
 

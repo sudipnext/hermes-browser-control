@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ErrorCodes } from "@hermes-chrome-control/shared";
+import { ErrorCodes } from "@hermes-browser-control/shared";
 import { DebuggerSessions, type DebuggeeLike, type DebuggerApi } from "../src/debugger.js";
 
 /**

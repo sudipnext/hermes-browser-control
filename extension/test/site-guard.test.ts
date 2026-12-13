@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ErrorCodes, Methods, MethodError, StorageKeys } from "@hermes-chrome-control/shared";
+import { ErrorCodes, Methods, MethodError, StorageKeys } from "@hermes-browser-control/shared";
 import { DialogInterrupt } from "../src/debugger.js";
 import type { Handler } from "../src/handlers.js";
+import type { SettleWatch } from "../src/settle.js";
 import { SiteGuard, gateHandlers, type StorageArea } from "../src/site-guard.js";
 
 class MemoryStorage implements StorageArea {
@@ -147,7 +148,7 @@ describe("SiteGuard", () => {
     const t = setup(20);
     const err = (await t.run(Methods.Click, {}).catch((e: unknown) => e)) as MethodError;
     expect(err.code).toBe(ErrorCodes.ApprovalTimeout);
-    expect(err.message).toMatch(/waiting for user approval to act on https:\/\/example\.com/);
+    expect(err.message).toMatch(/waiting for the user to approve https:\/\/example\.com/);
     expect(t.guard.pending()).toEqual([]);
   });
 
@@ -225,6 +226,73 @@ describe("SiteGuard", () => {
     await expect(quiet.get(Methods.Click)!({})).resolves.toEqual({ ran: "click", params: {} });
   });
 
+  it("watches the page from before a settling action and reports how it settled", async () => {
+    const t = setup();
+    await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
+    const order: string[] = [];
+    const watch = (): SettleWatch => ({
+      state: () => ({ navigating: false, navigated: false, networkIdle: false, dialog: false, inFlight: 0 }),
+      onChange: () => () => {},
+      domQuiet: async () => (order.push("probe"), "quiet"),
+      dispose: () => void order.push("dispose"),
+    });
+    t.raw.set(Methods.Click, async () => (order.push("click"), { tabId: 1 }));
+    const gated = gateHandlers(t.raw, t.guard, t.tabs, {
+      watchSettle: () => (order.push("watch"), watch()),
+      afterAction: async (_tabId, options) => void order.push(`after settled=${options?.settled}`),
+    });
+    const clicked = (await gated.get(Methods.Click)!({ x: 1 })) as { settled: { reason: string; waitedMs: number } };
+    expect(clicked.settled.reason).toBe("quiet");
+    expect(order).toEqual(["watch", "click", "probe", "dispose", "after settled=true"]);
+    // settle: false skips it; js never settles.
+    order.length = 0;
+    expect(await gated.get(Methods.Click)!({ x: 1, settle: false })).toEqual({ tabId: 1 });
+    await gated.get(Methods.Evaluate)!({ code: "1" });
+    expect(order).toEqual(["click", "after settled=false", "after settled=false"]);
+    // navigate settles after its load.
+    order.length = 0;
+    t.raw.set(Methods.Navigate, async () => ({ tab: { id: 1, url: "https://example.com/" }, loaded: true }));
+    const nav = gateHandlers(t.raw, t.guard, t.tabs, { watchSettle: () => (order.push("watch"), watch()) });
+    await expect(nav.get(Methods.Navigate)!({ url: "https://example.com/" })).resolves.toMatchObject({
+      loaded: true,
+      settled: { reason: "quiet" },
+    });
+    expect(order).toEqual(["watch", "probe", "dispose"]);
+  });
+
+  it("measures effects around an action and adds them to the result", async () => {
+    const t = setup();
+    await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
+    const order: string[] = [];
+    const session = (fx: object) => ({
+      finish: async (input: { result?: unknown; dialog?: unknown }) => (order.push(`finish ${input.dialog ? "dialog" : "result"}`), fx),
+      dispose: () => void order.push("dispose fx"),
+    });
+    const effects = async (_tabId: number, method: string) => (order.push(`begin ${method}`), session({ noChange: true }));
+    t.raw.set(Methods.Click, async () => (order.push("click"), { tabId: 1 }));
+    const gated = gateHandlers(t.raw, t.guard, t.tabs, { effects });
+    expect(await gated.get(Methods.Click)!({ x: 1, settle: false })).toEqual({ tabId: 1, effects: { noChange: true } });
+    expect(order).toEqual([`begin ${Methods.Click}`, "click", "finish result", "dispose fx"]);
+    // report: "none" skips it, and so do reads.
+    order.length = 0;
+    expect(await gated.get(Methods.Click)!({ settle: false, report: "none" })).toEqual({ tabId: 1 });
+    await gated.get(Methods.Evaluate)!({ code: "1" });
+    expect(order).toEqual(["click"]);
+    // A dialog the action opened: effects still come back with the interrupted result.
+    const dialog = { tabId: 1, type: "confirm" as const, message: "Sure?", url: "https://example.com/" };
+    t.raw.set(Methods.Click, async () => {
+      throw new DialogInterrupt(dialog);
+    });
+    const interrupted = gateHandlers(t.raw, t.guard, t.tabs, { effects });
+    await expect(interrupted.get(Methods.Click)!({ settle: false })).resolves.toMatchObject({ dialog, effects: { noChange: true } });
+    // A failing session never fails the action.
+    t.raw.set(Methods.Click, async () => ({ tabId: 1 }));
+    const broken = gateHandlers(t.raw, t.guard, t.tabs, {
+      effects: async () => ({ finish: async () => Promise.reject(new Error("boom")), dispose: () => {} }),
+    });
+    expect(await broken.get(Methods.Click)!({ settle: false })).toEqual({ tabId: 1 });
+  });
+
   it("turns a dialog opened by an action into a result that names it", async () => {
     const t = setup();
     await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
@@ -256,6 +324,28 @@ describe("SiteGuard", () => {
       },
     });
     await expect(failing.get(Methods.ReadPage)!({})).rejects.toMatchObject({ code: ErrorCodes.PageUnresponsive });
+  });
+
+  it("refuses every page method on a taken-over tab and brackets actions", async () => {
+    const t = setup();
+    await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
+    const taken = new Set<number>([1]);
+    const gated = gateHandlers(t.raw, t.guard, t.tabs, {
+      checkTab: (tabId) => {
+        if (taken.has(tabId)) throw new MethodError(ErrorCodes.UserTookOver, `the user took over tab ${tabId}`);
+      },
+      actionStarted: (tabId) => void t.calls.push(`start ${tabId}`),
+      actionEnded: (tabId) => void t.calls.push(`end ${tabId}`),
+    });
+    for (const m of [Methods.Screenshot, Methods.ReadPage, Methods.Click, Methods.Evaluate, Methods.Dialog, Methods.Navigate]) {
+      await expect(gated.get(m)!({ url: "https://example.com/" })).rejects.toMatchObject({ code: ErrorCodes.UserTookOver });
+    }
+    // Tab listing isn't page work: still allowed.
+    await gated.get(Methods.TabsList)!({});
+    expect(t.calls).toEqual(["list"]);
+    taken.clear();
+    await gated.get(Methods.Click)!({});
+    expect(t.calls).toEqual(["list", "start 1", "click", "end 1"]);
   });
 });
 

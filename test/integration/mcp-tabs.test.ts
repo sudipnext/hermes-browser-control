@@ -52,7 +52,7 @@ describe.skipIf(!chromeAvailable)("MCP tab tools against Chrome", () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [mcpServerEntry],
-      env: { ...(process.env as Record<string, string>), HERMES_CHROME_CONTROL_SOCKET: browser.socketPath },
+      env: { ...(process.env as Record<string, string>), HERMES_BROWSER_CONTROL_SOCKET: browser.socketPath },
       stderr: "pipe",
     });
     transport.stderr?.on("data", (d) => (serverStderr += d));
@@ -90,7 +90,11 @@ describe.skipIf(!chromeAvailable)("MCP tab tools against Chrome", () => {
   it("navigate loads a local file URL in that tab", async () => {
     const url = filePage("Two");
     const nav = await call("navigate", { tabId, url });
-    expect(nav).toEqual({ loaded: true, tab: { id: tabId, title: "Two", url, active: true } });
+    expect(nav).toEqual({
+      loaded: true,
+      tab: { id: tabId, title: "Two", url, active: true },
+      settled: expect.stringMatching(/^quiet after \d+ ms$/),
+    });
   });
 
   it("tabs_list shows the Hermes tab", async () => {
@@ -112,7 +116,7 @@ describe.skipIf(!chromeAvailable)("MCP tab tools against Chrome", () => {
 
   it("rejects disallowed URLs and unknown tabs", async () => {
     expect(await callExpectingError("navigate", { tabId, url: "javascript:alert(1)" })).toMatch(/invalid_params/);
-    expect(await callExpectingError("navigate", { tabId, url: dataPage("X") })).toMatch(/use tab_create/);
+    expect(await callExpectingError("navigate", { tabId, url: dataPage("X") })).toMatch(/Next: Open it with tab_create.*\[invalid_params\]/);
     expect(await callExpectingError("tab_select", { tabId: 987654 })).toMatch(/tab_not_found/);
   });
 
@@ -128,7 +132,7 @@ describe.skipIf(!chromeAvailable)("MCP tab tools against Chrome", () => {
   it("tells the agent when Chrome goes away", async () => {
     await browser.stop();
     const text = await callExpectingError("tabs_list", {});
-    expect(text).toMatch(/Chrome extension (not connected|disconnected)/);
+    expect(text).toMatch(/Chrome extension (is not connected|disconnected).*Next: .*\[(extension_disconnected|browser_not_connected)\]$/);
     expect(await call("status")).toMatchObject({ connected: false });
   });
 });

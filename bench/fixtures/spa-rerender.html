@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SPA re-render</title>
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Inbox</h1>
+  <p id="render">Render 0</p>
+  <ul id="list" aria-label="Messages"></ul>
+  <p id="picked" role="status">Nothing opened</p>
+</main>
+<script>
+  // Every 2 s the whole list is rebuilt from scratch, like a framework that
+  // re-renders on a poll: same names, new DOM nodes, so refs taken before a
+  // render point at removed elements.
+  window.state = { renders: 0, opened: [] };
+  const items = ["Invoice", "Welcome", "Reminder", "Newsletter", "Receipt"];
+  function render() {
+    state.renders++;
+    document.getElementById("render").textContent = `Render ${state.renders}`;
+    const list = document.getElementById("list");
+    list.replaceChildren(
+      ...items.map((name) => {
+        const li = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = `Open ${name}`;
+        button.addEventListener("click", () => {
+          state.opened.push(name);
+          document.getElementById("picked").textContent = `Opened ${name}`;
+        });
+        li.append(button);
+        return li;
+      }),
+    );
+  }
+  render();
+  setInterval(render, 2000);
+</script>
+</body>
+</html>

@@ -9,7 +9,7 @@
 // extension before it asks.
 //
 // Endpoint discovery, first match wins:
-//   1. HERMES_CHROME_CONTROL_BIDI: "off", a port, or a ws:// URL (only that).
+//   1. HERMES_BROWSER_CONTROL_BIDI (or HERMES_CHROME_CONTROL_BIDI): "off", a port, or a ws:// URL (only that).
 //   2. The Firefox that started this host (parent process): its
 //      --remote-debugging-port, or WebDriverBiDiServer.json in its profile
 //      (Firefox writes the actual port there, also for port 0).
@@ -27,11 +27,12 @@ import {
   BIDI_MARKER_ATTRIBUTE,
   ErrorCodes,
   MethodError,
+  envSetting,
   type BidiConnectResult,
   type BidiLocateParams,
   type BidiLocateResult,
   type BidiPerformParams,
-} from "@hermes-chrome-control/shared";
+} from "@hermes-browser-control/shared";
 import type { Logger } from "./log.js";
 
 export const DEFAULT_BIDI_PORT = 9222;
@@ -189,7 +190,7 @@ function profileRoots(d: DiscoveryEnv): string[] {
 
 /** Candidate BiDi session URLs, most likely first, or [] when turned off. */
 export function discoverEndpoints(d: DiscoveryEnv): string[] {
-  const override = d.env.HERMES_CHROME_CONTROL_BIDI?.trim();
+  const override = envSetting(d.env, "BIDI")?.trim();
   if (override) {
     if (/^(off|0|false|no|synthetic)$/i.test(override)) return [];
     if (/^\d+$/.test(override)) return [sessionUrl("127.0.0.1", Number(override))];
@@ -410,7 +411,7 @@ export class TrustedInput {
     if (!Ctor) return this.unavailable("this Node.js has no WebSocket (needs Node 22 or newer)");
     const started = this.now();
     const urls = this.discover();
-    if (urls.length === 0) return this.unavailable("turned off (HERMES_CHROME_CONTROL_BIDI)");
+    if (urls.length === 0) return this.unavailable("turned off (HERMES_BROWSER_CONTROL_BIDI)");
     // Every endpoint at once, so a dead or slow one doesn't hold up the rest:
     // the first Firefox session wins, and any that open later are ended.
     let won = false;

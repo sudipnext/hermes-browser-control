@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ErrorCodes, HostMethods, MethodError, parseKeySequence } from "@hermes-chrome-control/shared";
+import { ErrorCodes, HostMethods, MethodError, parseKeySequence } from "@hermes-browser-control/shared";
 import { clickActions, dragActions, keyActions, scrollActions, typeActions } from "../src/bidi-actions.js";
 import { createHandlers, dispatch } from "../src/handlers.js";
 import { CHECKING_NOTE, TrustedInput } from "../src/trusted-input.js";
@@ -115,7 +115,7 @@ describe("TrustedInput (extension)", () => {
       },
     });
     const t = new TrustedInput({ hostRequest: host.hostRequest, mark });
-    await expect(t.perform(1, [])).rejects.toThrow(/may have run partway/);
+    await expect(t.perform(1, [])).rejects.toMatchObject({ effect: "partial", message: expect.stringMatching(/wasn't repeated/) });
     expect(host.calls.filter((c) => c === HostMethods.BidiPerform)).toHaveLength(1);
   });
 });

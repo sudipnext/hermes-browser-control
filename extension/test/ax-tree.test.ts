@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   boxCandidates,
   buildSnapshot,
+  labelCandidates,
   findNodes,
   renderSnapshot,
   type AXNode,
@@ -16,6 +17,7 @@ interface Spec {
   role: string;
   name?: string;
   value?: string;
+  description?: string;
   ignored?: boolean;
   props?: Record<string, unknown>;
   backend?: number;
@@ -44,6 +46,7 @@ function flatten(spec: Spec): AXNode[] {
     if (parentId) node.parentId = parentId;
     if (s.name !== undefined) node.name = { type: "computedString", value: s.name };
     if (s.value !== undefined) node.value = { type: "string", value: s.value };
+    if (s.description !== undefined) node.description = { type: "string", value: s.description };
     out.push(node);
     node.childIds = (s.children ?? []).map((c) => visit(c, id));
     return id;
@@ -249,8 +252,13 @@ describe("truncation", () => {
     expect(body.length).toBeLessThanOrEqual(1000);
     expect(full.text.startsWith(body)).toBe(true);
     expect(body.endsWith("]")).toBe(true); // whole lines only
-    expect(note).toMatch(new RegExp(`^… truncated: showing ${cut.lines} of 201 lines \\(\\d+ of ${full.text.length} chars\\)`));
-    expect(note).toContain("max_chars");
+    expect(note).toMatch(
+      new RegExp(`^… truncated: showing ${cut.lines} of 201 lines \\(${cut.chars} of ${full.text.length} chars, max_chars 1000\\)`),
+    );
+    // Says how to narrow the read.
+    expect(note).toContain('filter "interactive"');
+    expect(note).toContain("ref=");
+    expect(note).toContain("viewport_only=true");
   });
 
   it("does not truncate text that fits exactly", () => {
@@ -276,14 +284,19 @@ describe("findNodes", () => {
   const snap = () => buildSnapshot(input(), { boxes, viewport });
 
   it("matches names and values case-insensitively", () => {
-    expect(findNodes(snap(), { query: "go" })).toEqual({ matches: [{ ref: "e9", line: 'button "Go" [e9]' }], total: 1 });
+    expect(findNodes(snap(), { query: "go" })).toEqual({
+      matches: [
+        { ref: "e9", role: "button", name: "Go", inViewport: true, container: "Signup", line: 'button "Go" [e9]' },
+      ],
+      total: 1,
+    });
     expect(findNodes(snap(), { query: "ABC" }).matches[0]).toMatchObject({ ref: "e6" });
   });
 
   it("filters by role and reports the enclosing ref for text", () => {
     expect(findNodes(snap(), { role: "button" }).matches.map((m) => m.ref)).toEqual(["e9", "e10", "e11"]);
     expect(findNodes(snap(), { query: "paragraph", role: "text" }).matches).toEqual([
-      { within: "e4", line: 'text "Some paragraph text here."' },
+      { within: "e4", role: "text", name: "Some paragraph text here.", line: 'text "Some paragraph text here."' },
     ]);
   });
 
@@ -291,5 +304,21 @@ describe("findNodes", () => {
     const found = findNodes(snap(), { role: "button", limit: 1 });
     expect(found.matches).toHaveLength(1);
     expect(found.total).toBe(3);
+  });
+});
+
+describe("labelCandidates", () => {
+  it("lists measured controls in view with their boxes and containers, not landmarks, offscreen or unmeasured ones", () => {
+    // Go (backend 1000 + id) is measured on screen; Far is measured off screen; the rest aren't measured.
+    const frame = input();
+    const snap = buildSnapshot(frame, { boxes, viewport });
+    const go = [...snap.refs].find(([, t]) => t.name === "Go")!;
+    const measured = new Map(boxes).set(go[1].backendNodeId, { x: 40, y: 300, width: 60, height: 24 });
+    const withGo = buildSnapshot(frame, { boxes: measured, viewport });
+    const candidates = labelCandidates(withGo);
+    expect(candidates).toEqual([
+      { ref: go[0], role: "button", name: "Go", container: expect.any(String), box: { x: 40, y: 300, width: 60, height: 24 } },
+    ]);
+    expect(candidates[0]!.container).toContain("Signup");
   });
 });

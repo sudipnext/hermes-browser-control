@@ -33,7 +33,7 @@ describe("Firefox builds", () => {
       expect(m.description.length).toBeLessThanOrEqual(132);
       expect(readFileSync(join(dist, dir, "popup.html"), "utf8")).toContain(`<title>${NAME}</title>`);
     }
-    expect(readManifest("chrome").name).toBe("Hermes Chrome Control");
+    expect(readManifest("chrome").name).toBe("Hermes Browser Control");
   });
 
   it("versions the listed build x.y.z.1 and keeps x.y.z for the self-hosted and Chrome builds", () => {
@@ -46,7 +46,7 @@ describe("Firefox builds", () => {
 
   it("keeps update_url in the self-hosted build only", () => {
     expect(readManifest("firefox").browser_specific_settings.gecko.update_url).toBe(
-      "https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/updates.json",
+      "https://github.com/sudipnext/hermes-browser-control/releases/latest/download/updates.json",
     );
     const listed = readManifest("firefox-amo");
     expect(listed.browser_specific_settings.gecko).not.toHaveProperty("update_url");
@@ -117,7 +117,7 @@ describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
     expect(zipped.browser_specific_settings.gecko).not.toHaveProperty("update_url");
     expect(zipped.version).toBe(`${version}.1`);
     expect(existsSync(plan.sourceZip)).toBe(true);
-    expect(execFileSync("unzip", ["-Z1", plan.sourceZip], { encoding: "utf8" })).toContain(`hermes-chrome-control-${version}/extension/build.mjs`);
+    expect(execFileSync("unzip", ["-Z1", plan.sourceZip], { encoding: "utf8" })).toContain(`hermes-browser-control-${version}/extension/build.mjs`);
   });
 
   it("fills the listing within AMO's limits", () => {
@@ -131,8 +131,8 @@ describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
     expect(m.description).toMatch(/Hermes Agent/);
     expect(m.description).toMatch(/Allow all sites/);
     expect(m.categories).toEqual(["other"]);
-    expect(m.homepage).toBe("https://github.com/sudipnext/hermes-chrome-control");
-    expect(m.support_url).toBe("https://github.com/sudipnext/hermes-chrome-control/issues");
+    expect(m.homepage).toBe("https://github.com/sudipnext/hermes-browser-control");
+    expect(m.support_url).toBe("https://github.com/sudipnext/hermes-browser-control/issues");
     expect(plan.license).toBe("MIT");
     expect(plan.privacyPolicy).toMatch(/collects no data/);
     expect(plan.approvalNotes).toContain("npm run build:amo");

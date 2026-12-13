@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ErrorCodes, MethodError } from "@hermes-chrome-control/shared";
+import { ErrorCodes, MethodError } from "@hermes-browser-control/shared";
 import {
   TrustedInput,
   bidiEnabledInPrefs,
@@ -29,9 +29,11 @@ const ff = (pid: number, ppid: number, ...args: string[]): ProcessInfo => ({ pid
 
 describe("discoverEndpoints", () => {
   it("is empty when turned off, and uses an explicit port or URL", () => {
-    expect(discoverEndpoints(env({ env: { HERMES_CHROME_CONTROL_BIDI: "off" } }))).toEqual([]);
-    expect(discoverEndpoints(env({ env: { HERMES_CHROME_CONTROL_BIDI: "9333" } }))).toEqual(["ws://127.0.0.1:9333/session"]);
-    expect(discoverEndpoints(env({ env: { HERMES_CHROME_CONTROL_BIDI: "ws://[::1]:9000" } }))).toEqual(["ws://[::1]:9000/session"]);
+    expect(discoverEndpoints(env({ env: { HERMES_BROWSER_CONTROL_BIDI: "off" } }))).toEqual([]);
+    expect(discoverEndpoints(env({ env: { HERMES_BROWSER_CONTROL_BIDI: "9333" } }))).toEqual(["ws://127.0.0.1:9333/session"]);
+    expect(discoverEndpoints(env({ env: { HERMES_BROWSER_CONTROL_BIDI: "ws://[::1]:9000" } }))).toEqual(["ws://[::1]:9000/session"]);
+    // The variable's name from before the rename still works.
+    expect(discoverEndpoints(env({ env: { HERMES_CHROME_CONTROL_BIDI: "9444" } }))).toEqual(["ws://127.0.0.1:9444/session"]);
   });
 
   it("prefers the parent Firefox's WebDriverBiDiServer.json, then its flag, then the default port", () => {

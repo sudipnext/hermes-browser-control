@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { ErrorCodes, Events, LineDecoder, encodeLine, isRequest, type Request } from "@hermes-chrome-control/shared";
+import { ErrorCodes, Events, LineDecoder, encodeLine, isRequest, type Request } from "@hermes-browser-control/shared";
 import { BridgeError, NOT_CONNECTED_MESSAGE, connectUnixSocket, notConnectedMessage } from "../src/bridge.js";
 import { BrowserRouter, NO_BROWSER_MESSAGE } from "../src/router.js";
 import { createMcpServer } from "../src/server.js";
@@ -46,20 +46,20 @@ afterEach(async () => {
   cleanup = [];
 });
 
-async function setup(opts: { chromeUp?: boolean; firefoxUp?: boolean; oldChromeOnly?: boolean } = {}) {
+async function setup(opts: { chromeUp?: boolean; firefoxUp?: boolean; oldChromeOnly?: string } = {}) {
   const chrome = new FakeHost("chrome");
   const firefox = new FakeHost("firefox");
   chrome.up = opts.chromeUp ?? true;
   firefox.up = opts.firefoxUp ?? true;
   const router = new BrowserRouter({
     sockets: [
-      { browser: "chrome", path: "/run/chrome.sock", fallback: "/run/old.sock" },
+      { browser: "chrome", path: "/run/chrome.sock", fallbacks: ["/run/renamed.sock", "/run/old.sock"] },
       { browser: "firefox", path: "/run/firefox.sock" },
     ],
     connect: async (path) => {
       if (path === "/run/firefox.sock") return firefox.connect();
       if (opts.oldChromeOnly) {
-        if (path === "/run/old.sock") return chrome.connect();
+        if (path === opts.oldChromeOnly) return chrome.connect();
         throw new BridgeError(ErrorCodes.ExtensionDisconnected, NOT_CONNECTED_MESSAGE);
       }
       if (path === "/run/chrome.sock") return chrome.connect();
@@ -135,8 +135,14 @@ describe("browser routing", () => {
     expect(texts(result)[0]).toContain(NO_BROWSER_MESSAGE);
   });
 
+  it("finds a Chrome host on its socket name from before the rename", async () => {
+    const { callTool } = await setup({ oldChromeOnly: "/run/renamed.sock", firefoxUp: false });
+    expect(json(await callTool("tabs_list", { browser: "chrome" }))).toMatchObject({ from: "chrome" });
+    expect(json(await callTool("status"))).toMatchObject({ connected: true, socketPath: "/run/renamed.sock" });
+  });
+
   it("finds a Chrome host on the pre-0.2.0 socket name", async () => {
-    const { callTool } = await setup({ oldChromeOnly: true, firefoxUp: false });
+    const { callTool } = await setup({ oldChromeOnly: "/run/old.sock", firefoxUp: false });
     expect(json(await callTool("tabs_list", { browser: "chrome" }))).toMatchObject({ from: "chrome" });
     expect(json(await callTool("status"))).toMatchObject({ connected: true, socketPath: "/run/old.sock" });
   });
@@ -199,9 +205,9 @@ describe("error messages name the browser", () => {
     const pending = router.request("tabs.list");
     server!.end();
     await expect(pending).rejects.toThrow(
-      "Firefox extension disconnected (Firefox closed or the extension was reloaded); retry once it is back",
+      "the Firefox extension disconnected (Firefox closed or the extension was reloaded)",
     );
-    expect(notConnectedMessage("firefox")).toBe("Firefox extension not connected: open Firefox with the Hermes extension enabled");
+    expect(notConnectedMessage("firefox")).toBe("The Firefox extension is not connected: Firefox is closed or the Hermes extension is off");
     await expect(connectUnixSocket("/nonexistent/hermes-firefox.sock", 1_000, "firefox")).rejects.toThrow(
       notConnectedMessage("firefox"),
     );

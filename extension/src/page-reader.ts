@@ -1,11 +1,11 @@
 // Page reading over CDP: read_page (accessibility snapshot with element refs),
 // find, get_text and form_input, plus resolving a ref to a point for the
-// input tools. Refs live per tab and belong to the document they were read
-// from; after a navigation they fail with stale_ref until the next read_page.
+// input tools. Refs live per tab in a RefRegistry keyed by backendNodeId, so
+// an element keeps its ref across reads of one document (main frame
+// loaderId); after a navigation old refs fail with stale_ref. A ref whose
+// element a re-render replaced is matched to the replacement on use.
 import {
-  DEFAULT_READ_MAX_CHARS,
   ErrorCodes,
-  MAX_READ_MAX_CHARS,
   MethodError,
   OVERLAY_HOST_ATTRIBUTE,
   sensitiveFieldReason,
@@ -15,23 +15,49 @@ import {
   type FormInputResult,
   type GetTextParams,
   type GetTextResult,
-  type ReadPageFilter,
   type ReadPageParams,
   type ReadPageResult,
-} from "@hermes-chrome-control/shared";
+  type ErrorHint,
+  type TargetSpec,
+} from "@hermes-browser-control/shared";
 import {
   boxCandidates,
   buildSnapshot,
   findNodes,
-  renderSnapshot,
+  labelCandidates,
   type AXNode,
   type Box,
   type FrameInput,
-  type RefTarget,
+  type SnapNode,
   type Snapshot,
 } from "./ax-tree.js";
 import type { DebuggerSessions } from "./debugger.js";
-import { sensitiveFieldError, type TabResolver } from "./input.js";
+import { outsideViewport, sensitiveFieldError, type LabelSource, type TabResolver } from "./input.js";
+import {
+  checkRefFormat,
+  findOptions,
+  goneError,
+  liveRef,
+  maxChars,
+  navigatedError,
+  readOptions,
+  readResult,
+  reResolvedNote,
+  stale,
+} from "./ref-tools.js";
+import { describeRef, rematch, RefRegistry, type RefEntry } from "./refs.js";
+import { effectsProbeExpression, probeElements, probeIdOf, type ProbeOptions, type ProbeResult } from "./effects-probe.js";
+import { checkActionable, type Actionability, type ActionabilityOptions } from "./actionability.js";
+import {
+  actedOn,
+  actionabilityError,
+  expectOne,
+  matchTarget,
+  parseTarget,
+  type Candidate,
+  type SelectorHit,
+  type TargetHit,
+} from "./target.js";
 
 interface FrameTreeNode {
   frame: { id: string; loaderId: string; url: string; name?: string };
@@ -58,11 +84,12 @@ function hasAttribute(node: DomNode, name: string): boolean {
   return false;
 }
 
-interface TabSnapshot {
-  snapshot: Snapshot;
-  /** Main frame loaderId when read; a different one means the tab navigated. */
-  loaderId: string;
-  url: string;
+/** A ref resolved to a live element, possibly after re-resolution. */
+export interface ResolvedRef {
+  backendNodeId: number;
+  entry: RefEntry;
+  /** Set when the element had been replaced and the ref was matched to the replacement. */
+  reResolved?: string;
 }
 
 /** Frames beyond this many are reported as not expanded. */
@@ -70,14 +97,16 @@ const MAX_FRAMES = 30;
 /** Interactive nodes measured per read; beyond this they are kept unmeasured. */
 const MAX_BOXES = 3000;
 const BOX_CONCURRENCY = 25;
-const MAX_FIND_LIMIT = 100;
+/** Text fields whose placeholder find reads from the DOM, at most. */
+const MAX_PLACEHOLDERS = 200;
+/** Selector matches looked at for a target. */
+const MAX_SELECTOR_HITS = 200;
+/** Runs in the page with `this` = the target's node (see actionability.ts). */
+const ACTIONABLE_FUNCTION = `function (opts) { return (${checkActionable.toString()})(this, opts); }`;
+const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
 
-function invalid(message: string): MethodError {
-  return new MethodError(ErrorCodes.InvalidParams, message);
-}
-
-function stale(message: string): MethodError {
-  return new MethodError(ErrorCodes.StaleRef, message);
+function invalid(message: string, hint?: ErrorHint): MethodError {
+  return new MethodError(ErrorCodes.InvalidParams, message, undefined, hint);
 }
 
 function quadBox(quad: number[]): Box {
@@ -86,14 +115,6 @@ function quadBox(quad: number[]): Box {
   const x = Math.min(...xs);
   const y = Math.min(...ys);
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
-}
-
-function maxChars(value: unknown): number {
-  if (value === undefined) return DEFAULT_READ_MAX_CHARS;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 100 || value > MAX_READ_MAX_CHARS) {
-    throw invalid(`max_chars must be an integer from 100 to ${MAX_READ_MAX_CHARS}`);
-  }
-  return value;
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -141,7 +162,28 @@ const FORM_INPUT_FUNCTION = `function (value) {
     fire();
     return { value: el.value };
   }
-  throw new Error("form_input works on select, checkbox, radio, input and textarea elements, not " + describe() +
+  if (el.isContentEditable) {
+    // Select everything and replace it, so the editor sees beforeinput/input like typing.
+    const text = String(value);
+    el.focus({ preventScroll: true });
+    const sel = el.ownerDocument.getSelection();
+    const range = el.ownerDocument.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    let done = false;
+    try {
+      done = text ? el.ownerDocument.execCommand("insertText", false, text) : el.ownerDocument.execCommand("delete", false);
+    } catch (e) {
+      done = false;
+    }
+    if (!done) {
+      el.textContent = text;
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: text }));
+    }
+    return { value: el.innerText.replace(/\\n$/, "") };
+  }
+  throw new Error("form_input works on select, checkbox, radio, input, textarea and contenteditable elements, not " + describe() +
     "; use click or type instead");
 }`;
 
@@ -196,15 +238,25 @@ export function getTextResult(
 }
 
 export class PageReader {
-  private readonly snapshots = new Map<number, TabSnapshot>();
+  private readonly registries = new Map<number, RefRegistry>();
 
   constructor(
     private readonly tabs: TabResolver,
     private readonly sessions: DebuggerSessions,
   ) {}
 
+  /** Hermes detached from the tab: its refs end (numbering continues, so old ones read as stale). */
   forget(tabId: number): void {
-    this.snapshots.delete(tabId);
+    this.registries.get(tabId)?.reset();
+  }
+
+  private registry(tabId: number): RefRegistry {
+    let registry = this.registries.get(tabId);
+    if (!registry) {
+      registry = new RefRegistry();
+      this.registries.set(tabId, registry);
+    }
+    return registry;
   }
 
   private async tabId(params: unknown): Promise<number> {
@@ -308,87 +360,206 @@ export class PageReader {
     return { width: metrics.cssLayoutViewport.clientWidth, height: metrics.cssLayoutViewport.clientHeight };
   }
 
-  async read(params: unknown): Promise<ReadPageResult> {
-    const p = (params ?? {}) as ReadPageParams;
-    const filter: ReadPageFilter = p.filter ?? "all";
-    if (filter !== "all" && filter !== "interactive") throw invalid('filter must be "interactive" or "all"');
-    const limit = maxChars(p.maxChars);
-    const tabId = await this.tabId(p);
-
+  /** A fresh snapshot of the tab, its refs taken from the tab's registry (none marked as seen). */
+  private async snapshot(
+    tabId: number,
+  ): Promise<{ snapshot: Snapshot; url: string; title: string; loaderId: string; registry: RefRegistry }> {
     const tree = await this.frameTree(tabId);
     const input = await this.frameInput(tabId, tree, { frames: MAX_FRAMES });
     const exclude = await this.overlayNodes(tabId);
     const boxes = await this.boxes(tabId, boxCandidates(input, exclude));
     const viewport = await this.viewport(tabId);
-    const snapshot = buildSnapshot(input, { boxes, viewport, exclude });
-    this.snapshots.set(tabId, { snapshot, loaderId: tree.frame.loaderId, url: tree.frame.url });
-
-    const rendered = renderSnapshot(snapshot, { filter, maxChars: limit });
+    const registry = this.registry(tabId);
+    registry.enterDocument(tree.frame.loaderId);
+    const snapshot = buildSnapshot(input, { boxes, viewport, exclude, assignRef: registry.assign });
+    registry.record(snapshot.refs, false);
     const root = snapshot.roots.find((r) => r.role === "RootWebArea");
-    return {
-      tabId,
-      url: tree.frame.url,
-      title: root?.name ?? "",
-      tree: rendered.text,
-      refCount: snapshot.refs.size,
-      truncated: rendered.truncated,
-      framesNotExpanded: snapshot.framesNotExpanded,
-    };
+    return { snapshot, url: tree.frame.url, title: root?.name ?? "", loaderId: tree.frame.loaderId, registry };
   }
 
-  /** The tab's snapshot, failing if there is none or the page navigated since. */
-  private async current(tabId: number): Promise<TabSnapshot> {
-    const known = this.snapshots.get(tabId);
-    if (!known) throw invalid(`no read_page snapshot for tab ${tabId}; call read_page first to get element refs`);
-    const tree = await this.frameTree(tabId);
-    if (tree.frame.loaderId !== known.loaderId) {
-      throw stale(
-        `the refs for tab ${tabId} are stale: the page navigated since the last read_page (now ${tree.frame.url}). ` +
-          "Call read_page again for fresh refs.",
+  async read(params: unknown): Promise<ReadPageResult> {
+    const p = (params ?? {}) as ReadPageParams;
+    const options = readOptions(p);
+    const tabId = await this.tabId(p);
+    const { snapshot, url, title, registry } = await this.snapshot(tabId);
+    registry.markIssued(snapshot.refs.keys());
+    return readResult(tabId, { url, title }, snapshot, options, registry);
+  }
+
+  // --- Effects reports (effects.ts) ------------------------------------------------
+
+  /** Run the effects probe in the tab's top document (page main world). */
+  async effectsProbe(tabId: number, options: ProbeOptions): Promise<ProbeResult> {
+    const { result, exceptionDetails } = await this.sessions.send<{
+      result: { value?: unknown };
+      exceptionDetails?: { text?: string; exception?: { description?: string } };
+    }>(tabId, "Runtime.evaluate", { expression: effectsProbeExpression(options), returnByValue: true });
+    if (exceptionDetails) {
+      throw new MethodError(ErrorCodes.Internal, `effects probe failed: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+    }
+    return result.value as ProbeResult;
+  }
+
+  /** The probe id of a live ref's element (no re-resolution: a replaced element has none). */
+  async probeIdOfRef(tabId: number, ref: string): Promise<number | undefined> {
+    const found = this.registries.get(tabId)?.lookup(ref);
+    if (found?.kind !== "live") return undefined;
+    const {
+      object: { objectId },
+    } = await this.sessions.send<{ object: { objectId?: string } }>(tabId, "DOM.resolveNode", { backendNodeId: found.entry.key });
+    if (!objectId) return undefined;
+    try {
+      const { result } = await this.sessions.send<{ result: { value?: unknown } }>(tabId, "Runtime.callFunctionOn", {
+        functionDeclaration: probeIdOf.toString(),
+        objectId,
+        returnByValue: true,
+      });
+      return typeof result.value === "number" ? result.value : undefined;
+    } finally {
+      this.sessions.send(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
+    }
+  }
+
+  /**
+   * Refs for elements the probe saw, from a fresh snapshot (elements read_page
+   * wouldn't give a ref get none). They are shown to the agent, so issued.
+   */
+  async refsForProbe(tabId: number, ids: number[]): Promise<Map<number, string>> {
+    const out = new Map<number, string>();
+    if (!ids.length) return out;
+    const { result } = await this.sessions.send<{ result: { objectId?: string } }>(tabId, "Runtime.evaluate", {
+      expression: `(${probeElements.toString()})(${JSON.stringify(ids)})`,
+    });
+    if (!result.objectId) return out;
+    const backendByProbe = new Map<number, number>();
+    try {
+      const { result: props } = await this.sessions.send<{ result: Array<{ name: string; value?: { objectId?: string } }> }>(
+        tabId,
+        "Runtime.getProperties",
+        { objectId: result.objectId, ownProperties: true },
       );
+      await Promise.all(
+        props.map(async (prop) => {
+          const index = Number(prop.name);
+          const objectId = prop.value?.objectId;
+          if (!Number.isInteger(index) || !objectId || ids[index] === undefined) return;
+          try {
+            const { node } = await this.sessions.send<{ node: { backendNodeId: number } }>(tabId, "DOM.describeNode", { objectId });
+            backendByProbe.set(ids[index]!, node.backendNodeId);
+          } catch {
+            // Gone meanwhile.
+          }
+        }),
+      );
+    } finally {
+      this.sessions.send(tabId, "Runtime.releaseObject", { objectId: result.objectId }).catch(() => {});
     }
-    return known;
+    if (!backendByProbe.size) return out;
+    const { snapshot, registry } = await this.snapshot(tabId);
+    const refByBackend = new Map<number, string>();
+    for (const [ref, target] of snapshot.refs) refByBackend.set(target.backendNodeId, ref);
+    for (const [probeId, backendNodeId] of backendByProbe) {
+      const ref = refByBackend.get(backendNodeId);
+      if (ref) out.set(probeId, ref);
+    }
+    registry.markIssued(out.values());
+    return out;
   }
 
-  private async target(tabId: number, ref: unknown): Promise<RefTarget> {
-    if (typeof ref !== "string" || !/^e\d+$/.test(ref)) throw invalid('ref must look like "e12" (from read_page or find)');
-    const { snapshot } = await this.current(tabId);
-    const target = snapshot.refs.get(ref);
-    if (!target) {
-      const range = snapshot.refs.size ? `e1-e${snapshot.refs.size}` : "none";
-      throw invalid(`unknown ref ${ref}; the latest read_page of tab ${tabId} has refs ${range}`);
+  /** Whether a node still exists and is attached to its document. */
+  private async connected(tabId: number, backendNodeId: number): Promise<boolean> {
+    let objectId: string | undefined;
+    try {
+      ({
+        object: { objectId },
+      } = await this.sessions.send<{ object: { objectId?: string } }>(tabId, "DOM.resolveNode", { backendNodeId }));
+    } catch (err) {
+      if (err instanceof MethodError && err.code !== ErrorCodes.Internal) throw err;
+      return false; // No node with that id any more.
     }
-    return target;
+    if (!objectId) return false;
+    try {
+      const { result } = await this.sessions.send<{ result: { value?: unknown } }>(tabId, "Runtime.callFunctionOn", {
+        functionDeclaration: "function () { return this.isConnected; }",
+        objectId,
+        returnByValue: true,
+      });
+      return result.value === true;
+    } finally {
+      this.sessions.send(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
+    }
+  }
+
+  /**
+   * The live element behind a ref. If a re-render replaced it, a fresh
+   * snapshot is matched against what the ref was (see rematch) and the ref
+   * moves to the replacement; no unique match is stale_ref.
+   */
+  async resolve(tabId: number, ref: unknown): Promise<ResolvedRef> {
+    checkRefFormat(ref);
+    const registry = this.registries.get(tabId);
+    const entry = liveRef(registry, tabId, ref);
+    const tree = await this.frameTree(tabId);
+    if (tree.frame.loaderId !== registry!.document) throw navigatedError(tabId, tree.frame.url);
+    if (await this.connected(tabId, entry.key)) return { backendNodeId: entry.key, entry };
+
+    const fresh = await this.snapshot(tabId);
+    if (fresh.loaderId !== tree.frame.loaderId) throw navigatedError(tabId, fresh.url);
+    const match = rematch(entry, fresh.snapshot.refs);
+    if (!match.ok) throw goneError(ref, entry, match.reason);
+    const rebound = registry!.rebind(ref, match.target);
+    return { backendNodeId: rebound.key, entry: rebound, reResolved: reResolvedNote(ref, match.target) };
   }
 
   /** CDP errors about a node that is gone or no longer rendered become stale_ref. */
-  private staleNode(err: unknown, ref: string, target: RefTarget): never {
+  private staleNode(err: unknown, ref: string, target: { role: string; name: string }): never {
     if (err instanceof MethodError && err.code === ErrorCodes.Internal) {
-      const what = `${ref} (${target.role}${target.name ? ` "${target.name}"` : ""})`;
+      const what = describeRef(ref, target);
       if (/no node|detached|not found/i.test(err.message)) {
-        throw stale(`element ${what} is no longer in the page; call read_page again for fresh refs`);
+        throw stale(`element ${what} is no longer in the page`);
       }
       if (/box model|layout/i.test(err.message)) {
-        throw stale(`element ${what} is not rendered any more (hidden?); call read_page again`);
+        throw stale(`element ${what} is not rendered any more (hidden or removed)`);
       }
     }
     throw err;
+  }
+
+  /** A remote object id for a ref's element (wait_for runs its page check on it). */
+  async refObject(tabId: number, ref: unknown): Promise<string> {
+    const resolved = await this.resolve(tabId, ref);
+    const target = { backendNodeId: resolved.backendNodeId, role: resolved.entry.role, name: resolved.entry.name };
+    let objectId: string | undefined;
+    try {
+      const reply = await this.sessions.send<{ object?: { objectId?: string } }>(tabId, "DOM.resolveNode", {
+        backendNodeId: target.backendNodeId,
+      });
+      objectId = reply?.object?.objectId;
+    } catch (err) {
+      this.staleNode(err, ref as string, target);
+    }
+    if (!objectId) throw stale(`element ${ref as string} is no longer in the page`);
+    return objectId;
   }
 
   /**
    * Viewport point (CSS px) at the centre of a ref's element, scrolled into
    * view first unless scroll is false. The part outside the viewport is ignored.
    */
-  async refPoint(tabId: number, ref: unknown, options: { scroll?: boolean } = {}): Promise<{ x: number; y: number }> {
-    const target = await this.target(tabId, ref);
-    const backendNodeId = target.backendNodeId;
+  async refPoint(
+    tabId: number,
+    ref: unknown,
+    options: { scroll?: boolean } = {},
+  ): Promise<{ x: number; y: number; reResolved?: string }> {
+    const resolved = await this.resolve(tabId, ref);
+    const backendNodeId = resolved.backendNodeId;
     let box: Box;
     try {
       if (options.scroll !== false) await this.sessions.send(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId });
       const { model } = await this.sessions.send<BoxModel>(tabId, "DOM.getBoxModel", { backendNodeId });
       box = quadBox(model.border);
     } catch (err) {
-      this.staleNode(err, ref as string, target);
+      this.staleNode(err, ref as string, resolved.entry);
     }
     const viewport = await this.viewport(tabId);
     const left = Math.max(box.x, 0);
@@ -396,27 +567,156 @@ export class PageReader {
     const right = Math.min(box.x + box.width, viewport.width);
     const bottom = Math.min(box.y + box.height, viewport.height);
     if (right <= left || bottom <= top) {
-      throw invalid(
-        `element ${ref as string} is not inside the viewport` +
-          (box.width <= 0 || box.height <= 0 ? " (it has no size)" : "") +
-          "; scroll to it or call read_page again",
-      );
+      throw outsideViewport(ref as string, box);
     }
-    return { x: round2((left + right) / 2), y: round2((top + bottom) / 2) };
+    const at = { x: round2((left + right) / 2), y: round2((top + bottom) / 2) };
+    return resolved.reResolved ? { ...at, reResolved: resolved.reResolved } : at;
   }
 
+  /** Elements matching a CSS selector in the top document, in document order. */
+  private async selectorHits(tabId: number, selector: string, what: string): Promise<SelectorHit[]> {
+    let nodeIds: number[];
+    try {
+      const { root } = await this.sessions.send<{ root: { nodeId: number } }>(tabId, "DOM.getDocument", { depth: 0 });
+      ({ nodeIds } = await this.sessions.send<{ nodeIds: number[] }>(tabId, "DOM.querySelectorAll", {
+        nodeId: root.nodeId,
+        selector,
+      }));
+    } catch (err) {
+      if (err instanceof MethodError && err.code === ErrorCodes.Internal) {
+        throw invalid(`${what}.selector ${JSON.stringify(selector)} is not a valid CSS selector`);
+      }
+      throw err;
+    }
+    const hits: SelectorHit[] = [];
+    for (const nodeId of nodeIds.slice(0, MAX_SELECTOR_HITS)) {
+      try {
+        const { node } = await this.sessions.send<{ node: { backendNodeId: number; localName?: string; nodeName: string } }>(
+          tabId,
+          "DOM.describeNode",
+          { nodeId },
+        );
+        hits.push({ key: node.backendNodeId, tag: node.localName || node.nodeName.toLowerCase() });
+      } catch (err) {
+        if (err instanceof MethodError && err.code !== ErrorCodes.Internal) throw err;
+      }
+    }
+    return hits;
+  }
+
+  /** The one element a target describes, over a fresh snapshot (errors: target_not_found, ambiguous_target...). */
+  async resolveTarget(tabId: number, raw: unknown, what = "target"): Promise<{ candidate: Candidate; spec: TargetSpec }> {
+    const spec = parseTarget(raw, what);
+    const { snapshot, registry } = await this.snapshot(tabId);
+    if (spec.placeholder !== undefined || spec.text !== undefined) await this.addPlaceholders(tabId, snapshot);
+    const selector = spec.selector !== undefined ? await this.selectorHits(tabId, spec.selector, what) : undefined;
+    const match = matchTarget(snapshot, spec, selector);
+    const shown = match.kind === "one" ? [match.candidate] : match.kind === "ambiguous" ? match.candidates : match.disabled;
+    registry.markIssued(shown.flatMap((c) => [c.ref, c.within].filter((r): r is string => !!r)));
+    return { candidate: expectOne(match, spec, what), spec };
+  }
+
+  /** Run the actionability checks (actionability.ts) on a node. */
+  private async actionable(tabId: number, backendNodeId: number, opts: ActionabilityOptions): Promise<Actionability> {
+    const gone: Actionability = { ok: false, reason: "gone", detail: "it is no longer in the page" };
+    let objectId: string | undefined;
+    try {
+      ({
+        object: { objectId },
+      } = await this.sessions.send<{ object: { objectId?: string } }>(tabId, "DOM.resolveNode", { backendNodeId }));
+    } catch (err) {
+      if (err instanceof MethodError && err.code !== ErrorCodes.Internal) throw err;
+      return gone;
+    }
+    if (!objectId) return gone;
+    try {
+      const { result, exceptionDetails } = await this.sessions.send<{
+        result: { value?: Actionability };
+        exceptionDetails?: { text?: string; exception?: { description?: string } };
+      }>(tabId, "Runtime.callFunctionOn", {
+        functionDeclaration: ACTIONABLE_FUNCTION,
+        objectId,
+        arguments: [{ value: opts }],
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (exceptionDetails || !result.value) {
+        const why = exceptionDetails?.exception?.description ?? exceptionDetails?.text ?? "no result";
+        throw new MethodError(ErrorCodes.Internal, `the actionability check failed in the page: ${why.split("\n")[0]}`);
+      }
+      return result.value;
+    } finally {
+      this.sessions.send(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
+    }
+  }
+
+  /**
+   * Resolve a target and check it can be acted on: scrolled into view,
+   * visible, still, and for pointer actions enabled and not covered. The
+   * point is measured after scrolling, at the visible part's centre.
+   */
+  async targetPoint(
+    tabId: number,
+    raw: unknown,
+    options: { scroll?: boolean; pointer?: boolean; what?: string } = {},
+  ): Promise<TargetHit> {
+    const what = options.what ?? "target";
+    const { candidate, spec } = await this.resolveTarget(tabId, raw, what);
+    const result = await this.actionable(tabId, candidate.key, {
+      scroll: options.scroll !== false,
+      pointer: options.pointer !== false,
+      overlayAttribute: OVERLAY_HOST_ATTRIBUTE,
+    });
+    if (!result.ok) throw actionabilityError(candidate, spec, result, what);
+    return { x: result.x, y: result.y, ...actedOn(candidate) };
+  }
+
+  /**
+   * Chrome leaves a text field's placeholder out of the AX tree when a label
+   * names the field; find matches on it, so read it from the DOM.
+   */
+  private async addPlaceholders(tabId: number, snapshot: Snapshot): Promise<void> {
+    const fields: SnapNode[] = [];
+    const walk = (node: SnapNode) => {
+      if (node.backendNodeId !== undefined && node.description === undefined && FIELD_ROLES.has(node.role)) fields.push(node);
+      for (const child of node.children) walk(child);
+    };
+    for (const root of snapshot.roots) walk(root);
+    const todo = fields.slice(0, MAX_PLACEHOLDERS);
+    for (let i = 0; i < todo.length; i += BOX_CONCURRENCY) {
+      await Promise.all(
+        todo.slice(i, i + BOX_CONCURRENCY).map(async (field) => {
+          try {
+            const { node } = await this.sessions.send<{ node: { attributes?: string[] } }>(tabId, "DOM.describeNode", {
+              backendNodeId: field.backendNodeId,
+            });
+            const attrs = node.attributes ?? [];
+            const at = attrs.findIndex((a, k) => k % 2 === 0 && a === "placeholder");
+            const placeholder = at >= 0 ? attrs[at + 1]!.trim() : "";
+            if (placeholder && placeholder !== field.name) field.description = placeholder.slice(0, 200);
+          } catch (err) {
+            if (err instanceof MethodError && err.code !== ErrorCodes.Internal) throw err;
+          }
+        }),
+      );
+    }
+  }
+
+  /** Interactive elements in view with their refs, for a labeled screenshot. */
+  async labelSource(tabId: number): Promise<LabelSource> {
+    const { snapshot, registry } = await this.snapshot(tabId);
+    return { candidates: labelCandidates(snapshot), issue: (refs) => registry.markIssued(refs) };
+  }
+
+  /** Ranked search over a fresh snapshot: no read_page needed first, and refs match read_page's. */
   async find(params: unknown): Promise<FindResult> {
     const p = (params ?? {}) as FindParams;
-    if (p.query !== undefined && typeof p.query !== "string") throw invalid("query must be a string");
-    if (p.role !== undefined && typeof p.role !== "string") throw invalid("role must be a string");
-    if (!p.query?.trim() && !p.role?.trim()) throw invalid("pass a query, a role, or both");
-    const limit = p.limit ?? 20;
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_FIND_LIMIT) {
-      throw invalid(`limit must be an integer from 1 to ${MAX_FIND_LIMIT}`);
-    }
+    const query = findOptions(p);
     const tabId = await this.tabId(p);
-    const { snapshot } = await this.current(tabId);
-    const found = findNodes(snapshot, { query: p.query, role: p.role, limit });
+    const { snapshot, registry } = await this.snapshot(tabId);
+    if (query.query?.trim()) await this.addPlaceholders(tabId, snapshot);
+    const found = findNodes(snapshot, query);
+    registry.markIssued(found.matches.flatMap((m) => [m.ref, m.within].filter((r): r is string => !!r)));
     return { tabId, ...found };
   }
 
@@ -434,7 +734,7 @@ export class PageReader {
     return getTextResult(tabId, result.value, limit);
   }
 
-  private async assertNotSensitive(tabId: number, ref: string, target: RefTarget): Promise<void> {
+  private async assertNotSensitive(tabId: number, ref: string, target: ResolvedRef): Promise<void> {
     let node: { nodeName: string; attributes?: string[] };
     try {
       ({ node } = await this.sessions.send<{ node: { nodeName: string; attributes?: string[] } }>(
@@ -443,7 +743,7 @@ export class PageReader {
         { backendNodeId: target.backendNodeId },
       ));
     } catch (err) {
-      this.staleNode(err, ref, target);
+      this.staleNode(err, ref, target.entry);
     }
     const attrs = node.attributes ?? [];
     const attr = (name: string) => {
@@ -464,8 +764,26 @@ export class PageReader {
       (Array.isArray(value) && value.every((v) => typeof v === "string"));
     if (!okValue) throw invalid("value must be a string, number, boolean or array of strings");
     const tabId = await this.tabId(p);
-    const target = await this.target(tabId, p.ref);
-    await this.assertNotSensitive(tabId, p.ref, target);
+    if ((p.ref === undefined) === (p.target === undefined)) throw invalid("pass either ref or target (one of the two)");
+    let target: ResolvedRef;
+    let label: string;
+    let named: { role?: string; name?: string } = {};
+    if (p.target !== undefined) {
+      const { candidate } = await this.resolveTarget(tabId, p.target);
+      if (!candidate.ref) {
+        throw invalid(`target resolved to text (${candidate.role} ${JSON.stringify(candidate.name)}), not a form control`, {
+          next: "Describe the field itself: its label, placeholder or role (textbox, combobox, checkbox...).",
+        });
+      }
+      p.ref = candidate.ref;
+      target = { backendNodeId: candidate.key, entry: { role: candidate.role, name: candidate.name } as RefEntry };
+      named = { role: candidate.role, name: candidate.name };
+    } else {
+      target = await this.resolve(tabId, p.ref);
+      named = { role: target.entry.role, name: target.entry.name };
+    }
+    label = p.ref!;
+    await this.assertNotSensitive(tabId, label, target);
     let objectId: string | undefined;
     try {
       ({
@@ -474,9 +792,9 @@ export class PageReader {
         backendNodeId: target.backendNodeId,
       }));
     } catch (err) {
-      this.staleNode(err, p.ref, target);
+      this.staleNode(err, label, target.entry);
     }
-    if (!objectId) throw stale(`element ${p.ref} is no longer in the page; call read_page again`);
+    if (!objectId) throw stale(`element ${describeRef(label, target.entry)} is no longer in the page`);
     try {
       const { result, exceptionDetails } = await this.sessions.send<{
         result: { value?: { value?: string | string[]; checked?: boolean } };
@@ -489,9 +807,15 @@ export class PageReader {
       });
       if (exceptionDetails) {
         const description = exceptionDetails.exception?.description ?? exceptionDetails.text ?? "failed";
-        throw invalid(`form_input on ${p.ref}: ${description.split("\n")[0]!.replace(/^Error: /, "")}`);
+        throw invalid(`form_input on ${label}: ${description.split("\n")[0]!.replace(/^Error: /, "")}`);
       }
-      return { tabId, ref: p.ref, ...(result.value ?? {}) };
+      return {
+        tabId,
+        ref: label,
+        ...named,
+        ...(result.value ?? {}),
+        ...(target.reResolved ? { reResolved: target.reResolved } : {}),
+      };
     } finally {
       this.sessions.send(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
     }

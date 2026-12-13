@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# hermes-chrome-control installer for Linux and macOS.
+# hermes-browser-control installer for Linux and macOS.
 #
-#   curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash
-#   curl -fsSL .../install.sh | bash -s -- --version v0.2.2 --yes
+#   curl -fsSL https://github.com/sudipnext/hermes-browser-control/releases/latest/download/install.sh | bash
+#   curl -fsSL .../install.sh | bash -s -- --version v0.3.0 --yes
 #
 # Downloads the release tarball, checks it against SHA256SUMS, unpacks it into
-# ${XDG_DATA_HOME:-~/.local/share}/hermes-chrome-control/<version> (with a
+# ${XDG_DATA_HOME:-~/.local/share}/hermes-browser-control/<version> (with a
 # `current` symlink and the unpacked extension in .../extension), registers the
 # native messaging host with every Chrome, Chromium, Brave and Edge it finds,
 # registers the MCP server with Hermes, and prints the steps to load the
 # extension. With Firefox, it also registers the host for Firefox and opens the
 # release's signed add-on (.xpi), so installing it is one click on "Add".
 # Running it again updates or repairs the install, and says how to reload.
+#
+# An install from before the rename (hermes-chrome-control) is migrated: once
+# the new install is in place, its host manifests, command and install
+# directory are removed (the directory becomes a link to the new one, so the
+# Chrome extension loaded from it keeps working), and its Hermes entry
+# `chrome-control` is replaced by `browser-control`.
 #
 # Options:
 #   --version vX.Y.Z  install that release (default: the latest)
@@ -27,17 +33,22 @@
 #   NODE     node binary to use (default: node on PATH, else Hermes's bundled node)
 #   GH_TOKEN fallback when the release can't be downloaded anonymously: uses
 #            `gh release download` (needs the gh CLI)
-#   HERMES_CHROME_CONTROL_RELEASE_URL  base URL for the release assets
-#            (default https://github.com/sudipnext/hermes-chrome-control/releases)
+#   HERMES_BROWSER_CONTROL_RELEASE_URL  base URL for the release assets
+#            (default https://github.com/sudipnext/hermes-browser-control/releases;
+#            HERMES_CHROME_CONTROL_RELEASE_URL is read too)
 #
 # Written for bash 3.2 (macOS /bin/bash): no mapfile, no associative arrays.
 set -euo pipefail
 
-REPO="sudipnext/hermes-chrome-control"
-HOST_NAME="com.sudipnext.hermes_chrome_control"
+REPO="sudipnext/hermes-browser-control"
+HOST_NAME="com.sudipnext.hermes_browser_control"
 EXTENSION_ID="dempbkmlkdjninmhjbdmbjpclfegjkaf"
 GECKO_ID="hermes-chrome-control@sudipnext.github.io"
-HERMES_SERVER_NAME="chrome-control"
+HERMES_SERVER_NAME="browser-control"
+# Names from before the rename to Hermes Browser Control (0.2.x and older).
+LEGACY_NAME="hermes-chrome-control"
+LEGACY_HOST_NAME="com.sudipnext.hermes_chrome_control"
+LEGACY_SERVER_NAME="chrome-control"
 MIN_NODE_MAJOR=20
 
 say() { printf '%s\n' "$*"; }
@@ -188,15 +199,16 @@ yaml_quote() {
 }
 
 # The SHA256SUMS line of the release tarball: "<sha256> <file name>".
+# Releases before the rename name it hermes-chrome-control-<version>.tar.gz.
 tarball_line() {
   awk '{ name = $2; sub(/^\*/, "", name) }
-       name ~ /^hermes-chrome-control-[0-9][^\/]*\.tar\.gz$/ { print $1, name; exit }' "$1"
+       name ~ /^hermes-(browser|chrome)-control-[0-9][^\/]*\.tar\.gz$/ { print $1, name; exit }' "$1"
 }
 
 # The base URL of a release's assets: <releases>/download/<tag>, or
 # <releases>/latest/download without a tag.
 release_url() {
-  local base="${HERMES_CHROME_CONTROL_RELEASE_URL:-https://github.com/$REPO/releases}"
+  local base="${HERMES_BROWSER_CONTROL_RELEASE_URL:-${HERMES_CHROME_CONTROL_RELEASE_URL:-https://github.com/$REPO/releases}}"
   if [[ -n "$1" ]]; then printf '%s/download/%s' "$base" "$1"; else printf '%s/latest/download' "$base"; fi
 }
 
@@ -211,7 +223,7 @@ download_release() {
   url="$(release_url "$tag")"
   if fetch "$url/SHA256SUMS" "$dir/SHA256SUMS" 2>/dev/null; then
     line="$(tarball_line "$dir/SHA256SUMS")"
-    [[ -n "$line" ]] || die "no hermes-chrome-control tarball listed in $url/SHA256SUMS"
+    [[ -n "$line" ]] || die "no hermes-browser-control tarball listed in $url/SHA256SUMS"
     name="${line#* }"
     say "Downloading $name ..." >&2
     fetch "$url/$name" "$dir/$name" || die "download failed: $url/$name"
@@ -221,10 +233,10 @@ download_release() {
     say "Anonymous download failed; trying gh release download ..." >&2
     # shellcheck disable=SC2086
     gh release download ${tag:+"$tag"} -R "$REPO" -D "$dir" --clobber \
-      -p SHA256SUMS -p 'hermes-chrome-control-*.tar.gz' >&2 ||
+      -p SHA256SUMS -p 'hermes-browser-control-*.tar.gz' -p "$LEGACY_NAME-*.tar.gz" >&2 ||
       die "could not download the release (gh release download failed)"
     line="$(tarball_line "$dir/SHA256SUMS")"
-    [[ -n "$line" ]] || die "no hermes-chrome-control tarball listed in SHA256SUMS"
+    [[ -n "$line" ]] || die "no hermes-browser-control tarball listed in SHA256SUMS"
     name="${line#* }"
   else
     die "could not download $url/SHA256SUMS
@@ -266,12 +278,14 @@ register_hermes() {
   if [[ $no_hermes -eq 1 ]]; then
     say ""
     print_hermes_config
+    legacy_hermes_note
     return 0
   fi
   if ! command -v hermes >/dev/null 2>&1; then
     say ""
     say "Hermes (the hermes command) is not on PATH, so the MCP server was not registered."
     print_hermes_config
+    legacy_hermes_note
     return 0
   fi
   say "Registering the MCP server with Hermes (hermes mcp add $HERMES_SERVER_NAME) ..."
@@ -283,6 +297,91 @@ register_hermes() {
     warn "hermes mcp add failed; add the server by hand:"
     print_hermes_config
   fi
+  # The entry an install from before the rename added: Hermes would start
+  # the server twice.
+  if [[ $legacy_found -eq 1 ]]; then
+    if { yes y 2>/dev/null || true; } | hermes mcp remove "$LEGACY_SERVER_NAME" >/dev/null 2>&1; then
+      say "Removed the old '$LEGACY_SERVER_NAME' entry from Hermes."
+    else
+      warn "hermes mcp remove $LEGACY_SERVER_NAME failed; remove that entry from ~/.hermes/config.yaml by hand if it is there"
+    fi
+  fi
+}
+
+# Hermes isn't changed (--no-hermes, or no hermes on PATH): say what to drop.
+legacy_hermes_note() {
+  [[ $legacy_found -eq 1 ]] || return 0
+  say ""
+  say "Also remove the old '$LEGACY_SERVER_NAME' entry under mcp_servers (or run: hermes mcp remove $LEGACY_SERVER_NAME);"
+  say "it is the same server under its name from before the rename."
+}
+
+# After the new install is in place, takes over what an install from before
+# the rename set up. Its host manifests stay registered under the old host
+# name, but now start the new launcher: an add-on still on 0.2.x only knows
+# the old name, and Firefox add-on updates (and reloading an unpacked Chrome
+# extension) come later. The launchers scripts/install.sh put next to them, its
+# log directory and its install directory go. The directory becomes a link to
+# the new one: Chrome remembers the folder an unpacked extension was loaded
+# from, so <old dir>/extension keeps loading.
+migrate_legacy() {
+  local legacy_root="$1" state_dir manifest dir launcher
+  launcher="$root/bin/hermes-browser-control-host"
+  while IFS= read -r manifest; do
+    [[ -n "$manifest" && -f "$manifest" ]] || continue
+    if keep_legacy_manifest "$manifest" "$launcher"; then
+      printf '%s\n' "$manifest" >>"$root/manifests.txt"
+      say "Kept the old host name working for 0.2.x add-ons: $manifest"
+    fi
+    dir="$(dirname "$manifest")"
+    # The launcher a development install wrote next to it, once no manifest uses it.
+    if [[ -f "$dir/$LEGACY_NAME-host" ]] && grep -q "$LEGACY_NAME" "$dir/$LEGACY_NAME-host" &&
+      ! grep -qF "$dir/$LEGACY_NAME-host" "$dir"/*.json 2>/dev/null; then
+      rm -f "$dir/$LEGACY_NAME-host"
+    fi
+  done < <(legacy_manifests "$legacy_root")
+  if [[ -d "$legacy_root" && ! -L "$legacy_root" ]]; then
+    rm -rf "$legacy_root"
+    ln -s "$root" "$legacy_root"
+    say "Removed the old install in $legacy_root (now a link to $root, so Chrome still finds the extension there)"
+  fi
+  state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/$LEGACY_NAME"
+  if [[ -d "$state_dir" && ! -L "$state_dir" ]]; then
+    rm -rf "$state_dir"
+  fi
+}
+
+# Points a host manifest from before the rename at the new launcher. Its
+# name and its allowed_origins (Chrome) or allowed_extensions (Firefox) stay,
+# so the 0.2.x extension still finds a host. Fails, leaving the file alone,
+# when it isn't a manifest for the old host name.
+keep_legacy_manifest() {
+  "$node_bin" -e '
+    const fs = require("fs");
+    const [file, name, path] = process.argv.slice(1);
+    let m;
+    try {
+      m = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (err) {
+      process.stderr.write(`warning: ${file} is not valid JSON; leaving it alone\n`);
+      process.exit(1);
+    }
+    if (!m || m.name !== name) process.exit(1);
+    m.path = path;
+    m.type = "stdio";
+    fs.writeFileSync(`${file}.new`, `${JSON.stringify(m, null, 2)}\n`);
+    fs.renameSync(`${file}.new`, file);
+  ' "$1" "$LEGACY_HOST_NAME" "$2"
+}
+
+# Host manifests under the old host name: every default location plus the
+# ones the old install recorded.
+legacy_manifests() {
+  {
+    browser_list | cut -f2 | sed "s|\$|/NativeMessagingHosts/$LEGACY_HOST_NAME.json|"
+    printf '%s\n' "$(firefox_hosts_dir)/$LEGACY_HOST_NAME.json"
+    if [[ -f "$1/manifests.txt" ]]; then cat "$1/manifests.txt"; fi
+  } | awk 'NF && !seen[$0]++'
 }
 
 # Opens the signed add-on in Firefox, which asks "Add Browser Control for Hermes Agent?".
@@ -327,7 +426,7 @@ main() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --version)
-        [[ $# -ge 2 ]] || die "--version needs a value, e.g. --version v0.2.2"
+        [[ $# -ge 2 ]] || die "--version needs a value, e.g. --version v0.3.0"
         version_arg="$2"
         shift 2
         ;;
@@ -352,7 +451,7 @@ main() {
 
   case "$(os_name)" in
     Linux | Darwin) ;;
-    *) die "$(os_name) is not supported yet; hermes-chrome-control installs on Linux and macOS." ;;
+    *) die "$(os_name) is not supported yet; hermes-browser-control installs on Linux and macOS." ;;
   esac
   [[ -n "${HOME:-}" ]] || die "HOME is not set"
 
@@ -370,13 +469,19 @@ main() {
 
   node_bin="$(find_node)"
   local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-  root="$data_home/hermes-chrome-control"
+  root="$data_home/hermes-browser-control"
   mcp_entry="$root/current/mcp-server.js"
+  # An install from before the rename, migrated once this one is in place.
+  local legacy_root="$data_home/$LEGACY_NAME"
+  legacy_found=0
+  if [[ -d "$legacy_root" && ! -L "$legacy_root" ]]; then
+    legacy_found=1
+  fi
 
   local browsers
   browsers="$(detect_browsers)"
 
-  say "hermes-chrome-control installer"
+  say "hermes-browser-control installer"
   say "  install dir: $root"
   say "  node:        $node_bin"
   if [[ -n "$browsers" ]]; then
@@ -428,15 +533,21 @@ main() {
   local previous=""
   if [[ -f "$root/current/VERSION" ]]; then
     previous="$(tr -d '[:space:]' <"$root/current/VERSION")"
+  elif [[ $legacy_found -eq 1 && -f "$legacy_root/current/VERSION" ]]; then
+    previous="$(tr -d '[:space:]' <"$legacy_root/current/VERSION")"
   fi
   # The signed Firefox add-on, when the release has one (SHA256SUMS lists it).
   # GitHub serves .xpi assets as application/x-xpinstall, so opening the URL
   # in Firefox brings up its "Add" prompt.
-  local xpi_name="hermes-chrome-control-firefox-$version.xpi" xpi_url="" sums_file=""
+  local xpi_name="hermes-browser-control-firefox-$version.xpi" xpi_url="" sums_file=""
   if [[ -f "$tmp/SHA256SUMS" ]]; then
     sums_file="$tmp/SHA256SUMS"
   elif [[ -n "$tarball" && -f "$(dirname "$tarball")/SHA256SUMS" ]]; then
     sums_file="$(dirname "$tarball")/SHA256SUMS"
+  fi
+  # Releases before the rename name it hermes-chrome-control-firefox-<version>.xpi.
+  if [[ -n "$sums_file" ]] && ! sums_list "$sums_file" "$xpi_name" && sums_list "$sums_file" "$LEGACY_NAME-firefox-$version.xpi"; then
+    xpi_name="$LEGACY_NAME-firefox-$version.xpi"
   fi
   if [[ -n "$sums_file" ]] && sums_list "$sums_file" "$xpi_name"; then
     xpi_url="$(release_url "v$version")/$xpi_name"
@@ -469,25 +580,29 @@ main() {
   # 3. Launchers. Chrome and Hermes start them without a login shell's PATH,
   # so they pin the node binary.
   mkdir -p "$root/bin"
-  cat >"$root/bin/hermes-chrome-control-host" <<EOF
+  cat >"$root/bin/hermes-browser-control-host" <<EOF
 #!/bin/sh
-# Written by hermes-chrome-control install.sh: the native messaging host Chrome starts.
+# Written by hermes-browser-control install.sh: the native messaging host Chrome starts.
 exec "$node_bin" "$root/current/native-host.js" "\$@"
 EOF
-  cat >"$root/bin/hermes-chrome-control" <<EOF
+  cat >"$root/bin/hermes-browser-control" <<EOF
 #!/bin/sh
-# Written by hermes-chrome-control install.sh: \`hermes-chrome-control doctor\`.
+# Written by hermes-browser-control install.sh: \`hermes-browser-control doctor\`.
 exec "$node_bin" "$root/current/mcp-server.js" "\$@"
 EOF
-  chmod 755 "$root/bin/hermes-chrome-control-host" "$root/bin/hermes-chrome-control"
+  chmod 755 "$root/bin/hermes-browser-control-host" "$root/bin/hermes-browser-control"
 
   local user_bin="$HOME/.local/bin"
   mkdir -p "$user_bin"
-  if [[ -L "$user_bin/hermes-chrome-control" || ! -e "$user_bin/hermes-chrome-control" ]]; then
-    ln -sfn "$root/bin/hermes-chrome-control" "$user_bin/hermes-chrome-control"
-  else
-    warn "$user_bin/hermes-chrome-control exists and isn't ours; leaving it alone"
-  fi
+  # hermes-chrome-control: the command's name before the rename, kept as an alias.
+  local cmd
+  for cmd in hermes-browser-control "$LEGACY_NAME"; do
+    if [[ -L "$user_bin/$cmd" || ! -e "$user_bin/$cmd" ]]; then
+      ln -sfn "$root/bin/hermes-browser-control" "$user_bin/$cmd"
+    else
+      warn "$user_bin/$cmd exists and isn't ours; leaving it alone"
+    fi
+  done
 
   # 4. Native messaging host manifests.
   if [[ -z "$browsers" ]]; then
@@ -495,7 +610,12 @@ EOF
     # sed, not head (see above): browser_list writes one line per write(2).
     browsers="$(browser_list | sed -n 1p | cut -f1,2)"
   fi
-  local name dir bin first_bin="" manifest
+  local name dir bin first_bin="" manifest kept_legacy=""
+  # Manifests under the old host name an earlier run kept (see migrate_legacy):
+  # still recorded, so uninstall.sh finds them.
+  if [[ -f "$root/manifests.txt" ]]; then
+    kept_legacy="$(grep -F "/$LEGACY_HOST_NAME.json" "$root/manifests.txt" || true)"
+  fi
   : >"$root/manifests.txt"
   while IFS=$'\t' read -r name dir bin; do
     mkdir -p "$dir/NativeMessagingHosts"
@@ -503,8 +623,8 @@ EOF
     cat >"$manifest" <<EOF
 {
   "name": "$HOST_NAME",
-  "description": "Hermes Chrome Control native messaging host",
-  "path": "$(json_escape "$root/bin/hermes-chrome-control-host")",
+  "description": "Hermes Browser Control native messaging host",
+  "path": "$(json_escape "$root/bin/hermes-browser-control-host")",
   "type": "stdio",
   "allowed_origins": ["chrome-extension://$EXTENSION_ID/"]
 }
@@ -526,8 +646,8 @@ EOF
     cat >"$manifest" <<EOF
 {
   "name": "$HOST_NAME",
-  "description": "Hermes Chrome Control native messaging host",
-  "path": "$(json_escape "$root/bin/hermes-chrome-control-host")",
+  "description": "Hermes Browser Control native messaging host",
+  "path": "$(json_escape "$root/bin/hermes-browser-control-host")",
   "type": "stdio",
   "allowed_extensions": ["$GECKO_ID"]
 }
@@ -535,16 +655,24 @@ EOF
     printf '%s\n' "$manifest" >>"$root/manifests.txt"
     say "Registered the native host for Firefox: $manifest"
   fi
+  while IFS= read -r manifest; do
+    if [[ -n "$manifest" && -f "$manifest" ]]; then printf '%s\n' "$manifest" >>"$root/manifests.txt"; fi
+  done <<<"$kept_legacy"
 
-  # 5. Hermes.
+  # 5. Take over the install from before the rename, now that this one is in place.
+  if [[ $legacy_found -eq 1 ]]; then
+    migrate_legacy "$legacy_root"
+  fi
+
+  # 6. Hermes.
   register_hermes
 
-  # 6. What the user does in the browsers.
+  # 7. What the user does in the browsers.
   local open_xpi=0
   if [[ -n "$previous" ]]; then
     say ""
     if [[ "$previous" == "$version" ]]; then
-      say "hermes-chrome-control $version was already installed; its files and registrations are repaired."
+      say "hermes-browser-control $version was already installed; its files and registrations are repaired."
     else
       say "Updated $previous -> $version."
     fi
@@ -553,7 +681,7 @@ EOF
   else
     cat <<EOF
 
-hermes-chrome-control $version is installed. One more step, in Chrome:
+hermes-browser-control $version is installed. One more step, in Chrome:
 
   1. Open chrome://extensions
   2. Turn on "Developer mode" (switch at the top right).
@@ -598,11 +726,19 @@ open about:debugging#/runtime/this-firefox, click "Load Temporary Add-on" and
 pick $root/extension-firefox/manifest.json (it stays until Firefox restarts).
 EOF
   fi
+  if [[ $ff_found -eq 1 && $legacy_found -eq 1 ]]; then
+    cat <<EOF
+
+The Firefox add-on from before the rename keeps connecting through the host's
+old name until it updates to this release by itself (about:addons -> gear
+menu -> Check for Updates does it now).
+EOF
+  fi
   say ""
-  say "Check the setup: hermes-chrome-control doctor"
+  say "Check the setup: hermes-browser-control doctor"
   case ":$PATH:" in
     *":$user_bin:"*) ;;
-    *) say "  ($user_bin is not on your PATH; run $user_bin/hermes-chrome-control doctor)" ;;
+    *) say "  ($user_bin is not on your PATH; run $user_bin/hermes-browser-control doctor)" ;;
   esac
   open_extensions_page "$first_bin"
   [[ $open_xpi -eq 0 ]] || open_firefox_addon "$xpi_url"
