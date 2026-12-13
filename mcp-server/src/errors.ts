@@ -33,11 +33,11 @@ export interface ToolErrorParts {
   effect?: ErrorEffect;
 }
 
-/** "the thing failed" -> "The thing failed." */
+/** "the thing failed" -> "The thing failed." A leading tool name (form_input) keeps its case. */
 function sentence(text: string): string {
   const trimmed = text.trim().replace(/[\s;:,]+$/, "");
   if (trimmed === "") return "Something went wrong.";
-  const capital = trimmed[0]!.toUpperCase() + trimmed.slice(1);
+  const capital = /^[a-z]+_[a-z_]+\b/.test(trimmed) ? trimmed : trimmed[0]!.toUpperCase() + trimmed.slice(1);
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }
 

@@ -128,7 +128,7 @@ describe.skipIf(!chromeAvailable)("MCP tab tools against Chrome", () => {
   it("tells the agent when Chrome goes away", async () => {
     await browser.stop();
     const text = await callExpectingError("tabs_list", {});
-    expect(text).toMatch(/Chrome extension (not connected|disconnected)/);
+    expect(text).toMatch(/Chrome extension (is not connected|disconnected).*Next: .*\[(extension_disconnected|browser_not_connected)\]$/);
     expect(await call("status")).toMatchObject({ connected: false });
   });
 });

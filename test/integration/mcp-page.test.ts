@@ -193,7 +193,7 @@ describe.skipIf(!chromeAvailable)("page reading and refs against Chrome", () => 
 
     const bad = await callRaw("form_input", { ref: refFor("combobox", "Color"), value: "Purple" });
     expect(bad.isError).toBe(true);
-    expect(textOf(bad)).toMatch(/no option "Purple"; options: "Red", "Green", "Blue" \[invalid_params\]/);
+    expect(textOf(bad)).toMatch(/^form_input on e\d+: no option "Purple"; options: "Red", "Green", "Blue"\. The field was not changed\. .*\[invalid_params\]$/);
     const notControl = await callRaw("form_input", { ref: refFor("button", "Go"), value: "x" });
     expect(textOf(notControl)).toMatch(/not <button type=button>; use click or type instead/);
   });
@@ -237,12 +237,12 @@ describe.skipIf(!chromeAvailable)("page reading and refs against Chrome", () => 
     const goRef = refFor("button", "Go");
     await evaluate("document.getElementById('go').remove()");
     const removed = await callRaw("click", { ref: goRef });
-    expect(textOf(removed)).toMatch(/element e\d+ \(button "Go"\) is no longer in the page.*\[stale_ref\]/);
+    expect(textOf(removed)).toMatch(/^Element e\d+ \(button "Go"\) is no longer in the page\. Nothing was clicked\. Next: .*read_page.*\[stale_ref\]$/);
 
     await call("navigate", { url: `${origin}/other` });
     const stale = await callRaw("click", { ref: goRef });
     expect(stale.isError).toBe(true);
-    expect(textOf(stale)).toMatch(/stale: the page navigated .* Call read_page again .*\[stale_ref\]/);
+    expect(textOf(stale)).toMatch(/stale: the page navigated .* Nothing was clicked\. Next: Call find or read_page for fresh refs.*\[stale_ref\]$/);
     const staleFind = await callRaw("find", { query: "go" });
     expect(textOf(staleFind)).toMatch(/\[stale_ref\]/);
 

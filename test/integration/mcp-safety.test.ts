@@ -269,7 +269,7 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     expect((await call("js", { tabId, code: "'x'.repeat(500)", max_chars: 100 })).truncated).toBe(true);
     expect(await callExpectingError("js", { tabId, code: "throw new Error('boom')" })).toMatch(/threw: Error: boom.*\[script_error\]/s);
     expect(await callExpectingError("js", { tabId, code: "new Promise(() => {})", timeoutMs: 200 })).toMatch(
-      /did not finish within 200 ms \[script_error\]/,
+      /did not finish within 200 ms\. .*\[script_error\]$/,
     );
   });
 
@@ -290,7 +290,7 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     expect(JSON.parse(textOf(handled))).toMatchObject({ action: "dismiss", handled: { type: "alert", message: "Saved!" } });
     expect(await poll(() => cdp.evaluate(pageUrl, "window.alerted === true"), (v) => v, "the page to continue")).toBe(true);
     expect((await callRaw("screenshot", { tabId })).isError).toBeFalsy();
-    expect(await callExpectingError("dialog", { tabId, action: "dismiss" })).toMatch(/no JavaScript dialog is open/);
+    expect(await callExpectingError("dialog", { tabId, action: "dismiss" })).toMatch(/No JavaScript dialog is open/);
   });
 
   it("answers a prompt() with text", async () => {

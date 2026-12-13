@@ -341,11 +341,11 @@ describe.skipIf(!chromeAvailable)("overlay, Pause and Stop against Chrome", () =
 
     const stopped = await inFlight;
     expect(stopped.isError).toBe(true);
-    expect(textOf(stopped)).toMatch(/^stopped by user.*\[stopped_by_user\]/s);
+    expect(textOf(stopped)).toMatch(/^Stopped by user.*Next: Don't retry.*\[stopped_by_user\]$/s);
 
     const next = await callRaw("screenshot", { tabId });
     expect(next.isError).toBe(true);
-    expect(textOf(next)).toMatch(/stopped by user.*\[stopped_by_user\]/s);
+    expect(textOf(next)).toMatch(/Stopped by user.*\[stopped_by_user\]/s);
 
     // chrome.debugger has nothing attached to the tab any more.
     const detachError = await popup<string>(

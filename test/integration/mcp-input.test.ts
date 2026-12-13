@@ -261,7 +261,7 @@ describe.skipIf(!chromeAvailable)("screenshots and input against Chrome", () => 
     expect(JSON.stringify(outside.content)).toMatch(/outside the screenshot.*invalid_params/);
     const badKey = await callRaw("key", { keys: "ctrl+nope" });
     expect(badKey.isError).toBe(true);
-    expect(JSON.stringify(badKey.content)).toMatch(/unknown key/);
+    expect(JSON.stringify(badKey.content)).toMatch(/Unknown key/);
   });
 
   it("waits", async () => {
