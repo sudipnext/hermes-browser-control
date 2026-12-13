@@ -76,8 +76,9 @@ export function installJsGuard(key: string, persistent: boolean): boolean {
   const getDescriptor = O.getOwnPropertyDescriptor;
   const getNames = O.getOwnPropertyNames;
   const apply = Reflect.apply;
-  const ErrorCtor = Error as ErrorConstructor & { stackTraceLimit?: number };
-  const hasLimit = "stackTraceLimit" in ErrorCtor;
+  const ErrorCtor = Error;
+  const limits = Error as unknown as { stackTraceLimit?: number };
+  const hasLimit = "stackTraceLimit" in limits;
   const setTimer = setTimeout;
   const clearTimer = clearTimeout;
   const TAG = /hermes-js-([A-Za-z0-9_]+)/g;
@@ -90,27 +91,41 @@ export function installJsGuard(key: string, persistent: boolean): boolean {
 
   function stack(): string {
     if (!hasLimit) return String(new ErrorCtor().stack ?? "");
-    const limit = ErrorCtor.stackTraceLimit;
-    ErrorCtor.stackTraceLimit = Infinity;
+    const limit = limits.stackTraceLimit;
+    limits.stackTraceLimit = Infinity;
     try {
       return String(new ErrorCtor().stack ?? "");
     } finally {
-      ErrorCtor.stackTraceLimit = limit;
+      limits.stackTraceLimit = limit;
     }
   }
 
-  /** The call whose code is on the stack, "agent" for a tagged stack with no live call, or undefined. */
-  function caller(): Session | "agent" | undefined {
-    if (live.size === 0 && !persistent) return undefined;
+  /**
+   * Whose code is on the stack: a live call's session, "agent" for code
+   * tagged by a call that has ended, or undefined for untagged code.
+   */
+  function tagged(): Session | "agent" | undefined {
     const s = stack();
     TAG.lastIndex = 0;
-    let found: Session | "agent" | undefined;
+    let found: "agent" | undefined;
     for (let m = TAG.exec(s); m; m = TAG.exec(s)) {
       const session = live.get(m[1]!);
       if (session) return session;
       found = "agent";
     }
     return found;
+  }
+
+  /**
+   * Who is calling a guarded API. In an isolated world only the agent's code
+   * runs, so it's always the agent ("agent" between calls); in the page's
+   * world only a live call's code counts, the rest is the page's (undefined).
+   */
+  function caller(): Session | "agent" | undefined {
+    if (persistent) return live.size > 0 ? (tagged() ?? "agent") : "agent";
+    if (live.size === 0) return undefined;
+    const who = tagged();
+    return typeof who === "object" ? who : undefined;
   }
 
   function readOnlyError(api: string): Error {
@@ -220,8 +235,8 @@ export function installJsGuard(key: string, persistent: boolean): boolean {
 
   /** Patch one realm (a window): this one, or a same-origin frame reached from it. */
   function patchRealm(g: Record<string, unknown>): void {
-    const brand = getDescriptor(g, "Node")?.value as object | undefined;
-    if (!brand || realms.has(brand)) return;
+    const brand = (getDescriptor(g, "Node")?.value as object | undefined) ?? g;
+    if (realms.has(brand)) return;
     realms.add(brand);
     const proto = (name: string): object | undefined => {
       const ctor = getDescriptor(g, name)?.value as unknown;
@@ -300,6 +315,71 @@ export function installJsGuard(key: string, persistent: boolean): boolean {
     }
     for (const n of ["scroll", "scrollTo", "scrollBy"]) method(g, n, `window.${n}()`, "scroll", always);
 
+    // dataset entries, and Chrome's inline style properties (el.style.color),
+    // are named properties, not accessors, so nothing above sees them being
+    // set: hand out a proxy that does, one per object so identity holds.
+    const styleProto = proto("CSSStyleDeclaration");
+    const styleNamed = !!styleProto && !getDescriptor(styleProto, "color") && !proto("CSS2Properties") && !proto("CSSStyleProperties");
+    {
+      const proxies = new WeakMap<object, object>();
+      const guarded = (target: object, label: string): object => {
+        let proxy = proxies.get(target);
+        if (proxy) return proxy;
+        const methods = new Map<PropertyKey, Fn>();
+        proxy = new Proxy(target, {
+          get(t, prop) {
+            const value = Reflect.get(t, prop, t) as unknown;
+            if (typeof value !== "function") return value;
+            let bound = methods.get(prop);
+            if (!bound) {
+              const fn = value as Fn;
+              bound = function (this: unknown, ...args: unknown[]): unknown {
+                return apply(fn, t, args);
+              };
+              methods.set(prop, bound);
+            }
+            return bound;
+          },
+          set(t, prop, value) {
+            check(`setting ${label}.${String(prop)}`, "dom");
+            return Reflect.set(t, prop, value, t);
+          },
+          deleteProperty(t, prop) {
+            check(`deleting ${label}.${String(prop)}`, "dom");
+            return Reflect.deleteProperty(t, prop);
+          },
+          defineProperty(t, prop, descriptor) {
+            check(`setting ${label}.${String(prop)}`, "dom");
+            return Reflect.defineProperty(t, prop, descriptor);
+          },
+        });
+        proxies.set(target, proxy);
+        return proxy;
+      };
+      for (const iface of ["HTMLElement", "SVGElement", "MathMLElement"]) {
+        const p = proto(iface);
+        for (const name of styleNamed ? ["style", "dataset"] : ["dataset"]) {
+          const original = p && getDescriptor(p, name);
+          if (!p || !original?.get || !original.configurable) continue;
+          const get = original.get as Fn;
+          const replacement: PropertyDescriptor = {
+            ...original,
+            get: function (this: unknown): unknown {
+              const value = apply(get, this, []) as object | null;
+              return value && inPage(this) ? guarded(value, name) : value;
+            },
+          };
+          // Keep the setter patched above (el.style = "...").
+          const patched = patches.find((x) => x.target === p && x.name === name);
+          if (patched) {
+            patched.replacement = { ...patched.replacement, get: replacement.get };
+            continue;
+          }
+          add(p, name, original, replacement);
+        }
+      }
+    }
+
     // fetch and XMLHttpRequest: GET and HEAD only.
     const safe = (m: unknown) => /^(?:GET|HEAD)$/i.test(String(m ?? "GET"));
     const fetchDescriptor = getDescriptor(g, "fetch");
@@ -359,8 +439,10 @@ export function installJsGuard(key: string, persistent: boolean): boolean {
     if (nav && typeof nav.addEventListener === "function") {
       nav.addEventListener("navigate", (event) => {
         if (!installed && !persistent) return;
-        const who = caller();
-        if (who === undefined) return;
+        // Navigations start from the page and the user too (the event reaches
+        // every world): only the agent's code, found by its tag, is stopped.
+        const who = tagged();
+        if (who === undefined || (who === "agent" && !persistent)) return;
         const session = typeof who === "object" ? who : undefined;
         const e = event as Event & { destination?: { url?: string }; cancelable: boolean };
         if (session?.mode === "write") {

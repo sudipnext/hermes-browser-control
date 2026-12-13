@@ -141,13 +141,15 @@ export function writeHint(report: JsGuardReport | null | undefined): string | un
 export function readOnlyRefusal(report: JsGuardReport | null | undefined): MethodError | undefined {
   if (!report || report.blocked.length === 0) return undefined;
   const list = report.blocked.slice(0, 5).join(", ") + (report.blocked.length > 5 ? ", ..." : "");
-  const changed = report.uncancelled
-    ? ` (${report.uncancelled} had already started and could not be stopped)`
-    : "; it was stopped there and nothing changed";
-  return new MethodError(
-    ErrorCodes.JsReadOnly,
-    `js is read-only by default: the script tried ${list}${changed}. Use click, type, form_input or a target instead, or pass mode: "write"`,
-  );
+  if (report.uncancelled) {
+    return new MethodError(
+      ErrorCodes.JsReadOnly,
+      `js is read-only by default: the script tried ${list}, but ${report.uncancelled} had already started and could not be stopped`,
+      undefined,
+      { effect: "partial" },
+    );
+  }
+  return new MethodError(ErrorCodes.JsReadOnly, `js is read-only by default: the script tried ${list} and was stopped there`);
 }
 
 /** A script_error for an exception's description. */
