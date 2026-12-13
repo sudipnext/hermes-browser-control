@@ -239,6 +239,8 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(await page("({ clicks: state.clicks, dblclicks: state.dblclicks })")).toEqual({ clicks: 3, dblclicks: 1 });
     await call("click", { ...at, button: "right" });
     expect(await page("state.contextmenus")).toBe(1);
+    // The effects report works on Firefox too (the click only counts, so nothing visible changed).
+    expect(textOf(await callRaw("click", at))).toMatch(/- target: button "[^"]*"( e\d+)? \(unchanged\)\n- No visible change detected\./);
   });
 
   it("types into the input, replaces it with ctrl+a, and submits with Enter", async () => {
@@ -303,6 +305,7 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     const first = await callRaw("click", at);
     expect(first.isError, textOf(first)).toBeFalsy();
     expect(textOf(first)).toMatch(/JavaScript confirm opened in tab \d+: "Really\?".*Firefox didn't block the page: it was dismissed/s);
+    expect(textOf(first)).toMatch(/- dialog opened: confirm "Really\?"\. Firefox answered it at once \(dismissed\)/);
     expect(await page("state.confirmed")).toBe(false);
     const handled = await call("dialog", { action: "accept" });
     expect(handled).toMatchObject({ armed: true, handled: { type: "confirm", message: "Really?", answered: "dismissed" } });
@@ -362,7 +365,9 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
   it("form_input sets a select and a checkbox", async () => {
     expect(await call("form_input", { ref: refOf(tree, /combobox/), value: "Green" })).toMatchObject({ value: "g", inputMode: "synthetic" });
     expect(await page("color.value")).toBe("g");
-    expect(await call("form_input", { ref: refOf(tree, /checkbox "I agree"/), value: true })).toMatchObject({ checked: true });
+    const agreed = await callRaw("form_input", { ref: refOf(tree, /checkbox "I agree"/), value: true });
+    expect(JSON.parse((agreed.content[0] as { text: string }).text)).toMatchObject({ checked: true });
+    expect(textOf(agreed)).toMatch(/- target: checkbox "I agree" e\d+, checked \(unchecked -> checked\)/);
     expect(await page("agree.checked")).toBe(true);
     expect(await callError("form_input", { ref: "e999", value: "x" })).toMatch(/no ref e999.*\[invalid_params\]/s);
   });
