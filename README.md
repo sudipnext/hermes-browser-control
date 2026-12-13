@@ -292,7 +292,7 @@ tab.
 | `tab_close` | `tabId` | Close a Hermes tab |
 | `tab_select` | `tabId` | Make a Hermes tab the active one |
 | `navigate` | `url?` or `action?` (`back` / `forward` / `reload`), `tabId?`, `timeoutMs?` | Load a URL or move through history; waits for the load (returns `loaded: false` on timeout) |
-| `screenshot` | `tabId?`, `format?` (`jpeg` / `png`), `quality?`, `region?` | Viewport image (background tabs too, without switching to them), long side <= 1568 px and <= 1.15 megapixels, plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop |
+| `screenshot` | `tabId?`, `format?` (`jpeg` / `png`), `quality?`, `region?`, `labels?` | Viewport image (background tabs too, without switching to them), long side <= 1568 px and <= 1.15 megapixels, plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop. `labels: true` draws numbered boxes over up to 60 interactive elements in view onto the image (never into the page) and lists them, e.g. `[3] ref=e41 button "Save" (container: Billing)`; click, type and the other ref tools take that ref |
 | `click` | `x?`, `y?` or `ref?`, `button?`, `clickCount?`, `modifiers?`, `tabId?` | Click (left/right/middle, double/triple, with modifiers) |
 | `mouse_move` | `x?`, `y?` or `ref?`, `tabId?` | Move the mouse (hover) |
 | `drag` | `fromX?`, `fromY?` or `fromRef?`; `toX?`, `toY?` or `toRef?`; `steps?`, `tabId?` | Press, move, release |
