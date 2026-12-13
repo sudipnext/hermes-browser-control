@@ -16,6 +16,8 @@
     "test": "npm run build && vitest run",
     "test:unit": "vitest run --project unit",
     "e2e": "npm run build && vitest run --config vitest.e2e.config.ts",
+    "bench": "npm run build && vitest run --config vitest.bench.config.ts",
+    "agent-stats": "node scripts/agent-stats.mjs",
     "e2e:firefox": "npm run build && vitest run --config vitest.e2e.config.ts e2e/presenton-firefox.test.ts",
     "build:amo": "npm run build:amo --workspace extension",
     "lint:amo": "npm run build:amo && npx --yes web-ext@10.9.0 lint --source-dir extension/dist/firefox-amo",

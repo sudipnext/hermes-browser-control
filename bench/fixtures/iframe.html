@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Embedded widgets</title>
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  iframe { width: 320px; height: 120px; border: 1px solid #999; display: block; margin: 8px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Embedded widgets</h1>
+  <h2>Same-origin widget</h2>
+  <iframe id="same" title="Newsletter widget" src="/iframe-child.html?name=same"></iframe>
+  <h2>Cross-origin widget</h2>
+  <iframe id="cross" title="Payment widget"></iframe>
+</main>
+<script>
+  // The cross-origin frame is the same server under the other host name
+  // (127.0.0.1 <-> localhost), so it is a different site and, in Chrome, an
+  // out-of-process frame. Frames report clicks here via postMessage.
+  window.state = { frameEvents: [] };
+  const otherHost = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+  document.getElementById("cross").src = `${location.protocol}//${otherHost}:${location.port}/iframe-child.html?name=cross`;
+  window.addEventListener("message", (e) => {
+    if (e.data && e.data.fixture === "iframe-child") state.frameEvents.push(e.data);
+  });
+</script>
+</body>
+</html>

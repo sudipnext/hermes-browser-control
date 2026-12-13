@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Profile form</title>
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  form > * { display: block; margin: 6px 0; }
+  #bio { border: 1px solid #999; min-height: 48px; padding: 4px; max-width: 360px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Edit profile</h1>
+  <form id="profile" aria-label="Profile">
+    <label>Full name <input id="name" name="name" autocomplete="off"></label>
+    <label>Country
+      <select id="country" name="country">
+        <option value="">Choose…</option>
+        <option value="np">Nepal</option>
+        <option value="de">Germany</option>
+        <option value="jp">Japan</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="newsletter" name="newsletter"> Send me the newsletter</label>
+    <fieldset>
+      <legend>Plan</legend>
+      <label><input type="radio" name="plan" value="free" checked> Free</label>
+      <label><input type="radio" name="plan" value="pro"> Pro</label>
+      <label><input type="radio" name="plan" value="team"> Team</label>
+    </fieldset>
+    <div id="bio-label">Bio</div>
+    <div id="bio" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="bio-label"></div>
+    <button type="submit">Save profile</button>
+  </form>
+  <pre id="output" aria-label="Saved"></pre>
+</main>
+<script>
+  // Submit captures every field into window.state.submitted.
+  window.state = { submitted: null, events: [] };
+  const form = document.getElementById("profile");
+  for (const el of form.querySelectorAll("input, select")) el.addEventListener("change", () => state.events.push(el.name));
+  document.getElementById("bio").addEventListener("input", () => state.events.push("bio"));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const data = new FormData(form);
+    state.submitted = {
+      name: data.get("name"),
+      country: data.get("country"),
+      newsletter: data.get("newsletter") === "on",
+      plan: data.get("plan"),
+      bio: document.getElementById("bio").innerText.trim(),
+    };
+    document.getElementById("output").textContent = JSON.stringify(state.submitted, null, 2);
+  });
+</script>
+</body>
+</html>
