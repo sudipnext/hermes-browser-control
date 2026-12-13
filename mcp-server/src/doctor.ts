@@ -3,12 +3,21 @@
 // prints what to do about the broken ones.
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BROWSER_LABELS, EXTENSION_ID, type BrowserName, GECKO_ID, NATIVE_HOST_NAME } from "@hermes-browser-control/shared";
+import {
+  BROWSER_LABELS,
+  EXTENSION_ID,
+  type BrowserName,
+  GECKO_ID,
+  LEGACY_NATIVE_HOST_NAME,
+  NATIVE_HOST_NAME,
+} from "@hermes-browser-control/shared";
 import type { ClientSocket } from "@hermes-browser-control/shared/socket-path";
 import { BridgeError, SocketBridge, type Connector } from "./bridge.js";
 
 /** The name install.sh registers the MCP server under in Hermes. */
 export const HERMES_SERVER_NAME = "browser-control";
+/** The name install.sh used before the rename to Hermes Browser Control. */
+export const LEGACY_HERMES_SERVER_NAME = "chrome-control";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -107,13 +116,19 @@ export function firefoxHostsDir(platform: NodeJS.Platform, home: string): string
     : join(home, ".mozilla", "native-messaging-hosts");
 }
 
+/** "missing <file>", noting a host manifest from before the rename next to it. */
+function missingManifest(file: string): string {
+  const legacy = join(dirname(file), `${LEGACY_NATIVE_HOST_NAME}.json`);
+  return existsSync(legacy) ? `missing ${file} (found only ${LEGACY_NATIVE_HOST_NAME}.json, from before the rename)` : `missing ${file}`;
+}
+
 /** The Firefox host manifest, when Firefox's profile directory exists. */
 export function checkFirefoxManifest(opts: DoctorOptions): Check | undefined {
   const dir = firefoxHostsDir(opts.platform, opts.home);
   if (!existsSync(dirname(dir))) return undefined;
   const name = "host manifest (Firefox)";
   const file = join(dir, `${NATIVE_HOST_NAME}.json`);
-  if (!existsSync(file)) return { name, status: "warn", detail: `missing ${file} (needed only for Firefox)`, fix: REINSTALL };
+  if (!existsSync(file)) return { name, status: "warn", detail: `${missingManifest(file)} (needed only for Firefox)`, fix: REINSTALL };
   let manifest: { path?: unknown; allowed_extensions?: unknown };
   try {
     manifest = JSON.parse(readFileSync(file, "utf8"));
@@ -148,7 +163,7 @@ export function checkHostManifests(opts: DoctorOptions): Check[] {
   return browsers.map((browser): Check => {
     const name = `host manifest (${browser.name})`;
     const file = join(browser.dir, "NativeMessagingHosts", `${NATIVE_HOST_NAME}.json`);
-    if (!existsSync(file)) return { name, status: "fail", detail: `missing ${file}`, fix: REINSTALL };
+    if (!existsSync(file)) return { name, status: "fail", detail: missingManifest(file), fix: REINSTALL };
     let manifest: { path?: unknown; allowed_origins?: unknown };
     try {
       manifest = JSON.parse(readFileSync(file, "utf8"));
@@ -286,7 +301,15 @@ export async function checkConnection(opts: DoctorOptions, browser: BrowserName 
   }
 }
 
-/** Looks for the `browser-control` entry under mcp_servers in Hermes's config.yaml. */
+/** The line index of `name:` under mcp_servers, or -1. */
+function findEntry(lines: string[], name: string): number {
+  return lines.findIndex((l) => new RegExp(`^\\s+${name}:\\s*$`).test(l));
+}
+
+/**
+ * Looks for the `browser-control` entry under mcp_servers in Hermes's
+ * config.yaml (or `chrome-control`, its name before the rename).
+ */
 export function checkHermes(opts: DoctorOptions): Check {
   const hermesHome = opts.env.HERMES_HOME || join(opts.home, ".hermes");
   const configPath = join(hermesHome, "config.yaml");
@@ -297,8 +320,18 @@ export function checkHermes(opts: DoctorOptions): Check {
     return { name: "hermes mcp", status: "fail", detail: `no ${configPath}`, fix };
   }
   const lines = readFileSync(configPath, "utf8").split("\n");
-  const start = lines.findIndex((l) => new RegExp(`^\\s+${HERMES_SERVER_NAME}:\\s*$`).test(l));
+  const start = findEntry(lines, HERMES_SERVER_NAME);
+  const legacy = findEntry(lines, LEGACY_HERMES_SERVER_NAME);
+  const dropLegacy = `hermes mcp remove ${LEGACY_HERMES_SERVER_NAME}`;
   if (start === -1) {
+    if (legacy !== -1) {
+      return {
+        name: "hermes mcp",
+        status: "warn",
+        detail: `registered under its old name '${LEGACY_HERMES_SERVER_NAME}' in ${configPath}`,
+        fix: `${dropLegacy} && ${fix}`,
+      };
+    }
     return { name: "hermes mcp", status: "fail", detail: `no '${HERMES_SERVER_NAME}' entry in ${configPath}`, fix };
   }
   // The entry's block: the following lines indented deeper than its key.
@@ -318,6 +351,14 @@ export function checkHermes(opts: DoctorOptions): Check {
     .filter((p) => (p.endsWith(".js") || /\/node$/.test(p)) && !existsSync(p));
   if (missing.length > 0) {
     return { name: "hermes mcp", status: "fail", detail: `'${HERMES_SERVER_NAME}' points at missing ${missing.join(", ")}`, fix };
+  }
+  if (legacy !== -1) {
+    return {
+      name: "hermes mcp",
+      status: "warn",
+      detail: `'${HERMES_SERVER_NAME}' in ${configPath}, and also '${LEGACY_HERMES_SERVER_NAME}' (its name before the rename): Hermes would start it twice`,
+      fix: dropLegacy,
+    };
   }
   return { name: "hermes mcp", status: "ok", detail: `'${HERMES_SERVER_NAME}' in ${configPath}` };
 }

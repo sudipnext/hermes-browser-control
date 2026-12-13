@@ -147,6 +147,8 @@ function expectInstalled(box: Sandbox, browserDirs: string[]): void {
     });
   }
   expect(readlinkSync(join(home, ".local/bin/hermes-browser-control"))).toBe(join(root, "bin/hermes-browser-control"));
+  // The command's name before the rename stays as an alias.
+  expect(readlinkSync(join(home, ".local/bin/hermes-chrome-control"))).toBe(join(root, "bin/hermes-browser-control"));
 }
 
 describe("install.sh source", () => {
@@ -199,6 +201,7 @@ describe("install.sh from a local tarball", () => {
     for (const dir of browsers) expect(existsSync(manifestPath(box.home, dir))).toBe(false);
     expect(existsSync(box.root)).toBe(false);
     expect(existsSync(join(box.home, ".local/bin/hermes-browser-control"))).toBe(false);
+    expect(existsSync(join(box.home, ".local/bin/hermes-chrome-control"))).toBe(false);
     expect(box.hermesCalls().at(-1)).toBe("mcp remove browser-control");
     // The browsers' own directories stay.
     for (const dir of browsers) expect(existsSync(join(box.home, dir))).toBe(true);
@@ -222,6 +225,74 @@ describe("install.sh from a local tarball", () => {
     const again = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open"]);
     expect(again.stdout).toContain(`${version} was already installed`);
     expect(again.stdout).toContain("click Reload");
+  });
+
+  it("migrates an install from before the rename (hermes-chrome-control)", () => {
+    const box = sandbox({ browsers: [".config/google-chrome", ".mozilla/firefox"] });
+    const legacyRoot = join(box.home, ".local/share/hermes-chrome-control");
+    const legacyHost = "com.sudipnext.hermes_chrome_control";
+    const legacyManifests = [
+      join(box.home, ".config/google-chrome/NativeMessagingHosts", `${legacyHost}.json`),
+      join(box.home, ".mozilla/native-messaging-hosts", `${legacyHost}.json`),
+    ];
+    // What a 0.2.1 install.sh left: versions, the extension folder, launchers, manifests, the command, the log.
+    mkdirSync(join(legacyRoot, "0.2.1"), { recursive: true });
+    writeFileSync(join(legacyRoot, "0.2.1/VERSION"), "0.2.1\n");
+    symlinkSync("0.2.1", join(legacyRoot, "current"));
+    mkdirSync(join(legacyRoot, "extension"));
+    writeFileSync(join(legacyRoot, "extension/manifest.json"), JSON.stringify({ version: "0.2.1" }));
+    mkdirSync(join(legacyRoot, "bin"));
+    writeFileSync(join(legacyRoot, "bin/hermes-chrome-control"), "#!/bin/sh\n", { mode: 0o755 });
+    for (const manifest of legacyManifests) {
+      mkdirSync(dirname(manifest), { recursive: true });
+      writeFileSync(manifest, JSON.stringify({ name: legacyHost, path: join(legacyRoot, "bin/hermes-chrome-control-host") }));
+    }
+    writeFileSync(join(legacyRoot, "manifests.txt"), `${legacyManifests.join("\n")}\n`);
+    mkdirSync(join(box.home, ".local/bin"), { recursive: true });
+    symlinkSync(join(legacyRoot, "bin/hermes-chrome-control"), join(box.home, ".local/bin/hermes-chrome-control"));
+    mkdirSync(join(box.home, ".local/state/hermes-chrome-control"), { recursive: true });
+    writeFileSync(join(box.home, ".local/state/hermes-chrome-control/native-host.log"), "old log\n");
+
+    const r = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open"]);
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expectInstalled(box, [".config/google-chrome"]);
+    expect(existsSync(join(box.home, ".mozilla/native-messaging-hosts", `${NATIVE_HOST_NAME}.json`))).toBe(true);
+    // The old manifests, install directory and log are gone...
+    for (const manifest of legacyManifests) expect(existsSync(manifest), manifest).toBe(false);
+    expect(existsSync(join(box.home, ".local/state/hermes-chrome-control"))).toBe(false);
+    expect(existsSync(join(box.root, "0.2.1"))).toBe(false);
+    // ...and the old directory is a link to the new one, so Chrome still loads the extension from <old>/extension.
+    expect(lstatSync(legacyRoot).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(legacyRoot)).toBe(box.root);
+    expect(JSON.parse(readFileSync(join(legacyRoot, "extension/manifest.json"), "utf8")).version).toBe(version);
+    // Hermes: the new entry replaces the old one.
+    const addCall = `mcp add browser-control --command ${process.execPath} --args ${join(box.root, "current/mcp-server.js")}`;
+    expect(box.hermesCalls()).toEqual([addCall, "mcp remove chrome-control"]);
+    // An update, not a first install.
+    expect(r.stdout).toContain(`Updated 0.2.1 -> ${version}.`);
+    expect(r.stdout).not.toContain("Developer mode");
+    expect(r.stdout).toContain("Check for Updates");
+
+    // Running it again finds nothing left to migrate.
+    const again = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open"]);
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stdout).not.toContain("Removed the old");
+    expect(box.hermesCalls()).toEqual([addCall, "mcp remove chrome-control", addCall]);
+
+    const removed = box.run(uninstallSh(), ["--yes"]);
+    expect(removed.status, removed.stderr).toBe(0);
+    expect(existsSync(box.root)).toBe(false);
+    expect(() => lstatSync(legacyRoot)).toThrow();
+    expect(existsSync(join(box.home, ".local/bin/hermes-chrome-control"))).toBe(false);
+  });
+
+  it("--no-hermes after an install from before the rename says to drop the old entry", () => {
+    const box = sandbox();
+    mkdirSync(join(box.home, ".local/share/hermes-chrome-control"), { recursive: true });
+    const r = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open", "--no-hermes"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(box.hermesCalls()).toEqual([]);
+    expect(r.stdout).toContain("hermes mcp remove chrome-control");
   });
 
   it("--no-hermes prints the config instead of calling hermes", () => {
@@ -277,14 +348,17 @@ describe("install.sh from a local tarball", () => {
 
 describe("install.sh downloading a release", () => {
   /** Lays out a fake releases site: <base>/latest/download/* and <base>/download/v<version>/*. */
-  function releaseSite(corrupt = false, opts: { xpi?: boolean } = {}): string {
+  function releaseSite(corrupt = false, opts: { xpi?: boolean; legacyNames?: boolean } = {}): string {
     const base = join(work, `site-${++sandboxes}`);
-    const xpiName = `hermes-browser-control-firefox-${version}.xpi`;
+    // Releases before the rename named their assets hermes-chrome-control-*.
+    const prefix = opts.legacyNames ? "hermes-chrome-control" : "hermes-browser-control";
+    const xpiName = `${prefix}-firefox-${version}.xpi`;
+    const tarName = `${prefix}-${version}.tar.gz`;
     for (const dir of [join(base, "latest/download"), join(base, "download", `v${version}`)]) {
       mkdirSync(dir, { recursive: true });
-      copyFileSync(join(releaseDir, "SHA256SUMS"), join(dir, "SHA256SUMS"));
-      copyFileSync(tarball(), join(dir, tarballName));
-      if (corrupt) writeFileSync(join(dir, tarballName), "not the release");
+      writeFileSync(join(dir, "SHA256SUMS"), readFileSync(join(releaseDir, "SHA256SUMS"), "utf8").replaceAll(tarballName, tarName));
+      copyFileSync(tarball(), join(dir, tarName));
+      if (corrupt) writeFileSync(join(dir, tarName), "not the release");
       if (opts.xpi) {
         writeFileSync(join(dir, xpiName), "signed add-on");
         writeFileSync(join(dir, "SHA256SUMS"), `${readFileSync(join(dir, "SHA256SUMS"), "utf8")}${"0".repeat(64)}  ${xpiName}\n`);
@@ -339,6 +413,17 @@ describe("install.sh downloading a release", () => {
     const r = box.run(installSh(), ["--version", version, "--yes", "--no-open"], { env });
     expect(r.status, r.stderr).toBe(0);
     expectInstalled(box, [".config/google-chrome"]);
+  });
+
+  it("installs a release from before the rename (hermes-chrome-control-* assets)", () => {
+    const box = sandbox({ browsers: [".config/google-chrome", ".mozilla/firefox"] });
+    const site = releaseSite(false, { xpi: true, legacyNames: true });
+    // The variable's name from before the rename still works.
+    const r = box.run(installSh(), ["--version", version, "--yes", "--no-open"], { env: { HERMES_CHROME_CONTROL_RELEASE_URL: site } });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(r.stderr).toContain(`Checksum OK (hermes-chrome-control-${version}.tar.gz)`);
+    expectInstalled(box, [".config/google-chrome"]);
+    expect(r.stdout).toContain(`${site}/download/v${version}/hermes-chrome-control-firefox-${version}.xpi`);
   });
 
   it("refuses a tarball whose checksum doesn't match", () => {

@@ -122,6 +122,15 @@ describe("checkHostManifests", () => {
     expect(checks[1]!.fix).toContain("install.sh");
   });
 
+  it("names a host manifest from before the rename", () => {
+    const dir = join(home, ".config/google-chrome/NativeMessagingHosts");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "com.sudipnext.hermes_chrome_control.json"), "{}");
+    const [check] = checkHostManifests(options());
+    expect(check).toMatchObject({ status: "fail" });
+    expect(check!.detail).toContain("found only com.sudipnext.hermes_chrome_control.json, from before the rename");
+  });
+
   it("fails on a manifest for another extension ID", () => {
     writeManifest(".config/google-chrome", { origin: "chrome-extension://abc/" });
     expect(checkHostManifests(options())[0]).toMatchObject({ status: "fail" });
@@ -253,6 +262,18 @@ describe("checkHermes", () => {
     expect(checkHermes(options())).toMatchObject({ status: "warn" });
     writeConfig(`mcp_servers:\n  browser-control:\n    command: ${process.execPath}\n    args:\n      - /gone/mcp-server.js\n`);
     expect(checkHermes(options()).detail).toContain("/gone/mcp-server.js");
+  });
+
+  it("asks to re-register an entry under its name from before the rename", () => {
+    writeFileSync(`${home}/x.js`, "");
+    const entry = (name: string) => `  ${name}:\n    command: ${process.execPath}\n    args: ["${home}/x.js"]\n`;
+    writeConfig(`mcp_servers:\n${entry("chrome-control")}`);
+    const old = checkHermes(options());
+    expect(old).toMatchObject({ status: "warn" });
+    expect(old.detail).toContain("old name 'chrome-control'");
+    expect(old.fix).toBe(`hermes mcp remove chrome-control && hermes mcp add browser-control --command "${process.execPath}" --args "/opt/hcc/current/mcp-server.js"`);
+    writeConfig(`mcp_servers:\n${entry("browser-control")}${entry("chrome-control")}`);
+    expect(checkHermes(options())).toMatchObject({ status: "warn", fix: "hermes mcp remove chrome-control" });
   });
 
   it("fails when only other servers are configured", () => {

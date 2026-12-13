@@ -24,6 +24,9 @@ set -euo pipefail
 
 HOST_NAME="com.sudipnext.hermes_browser_control"
 LAUNCHER_NAME="hermes-browser-control-host"
+# What this script wrote before the rename; --uninstall removes those too.
+LEGACY_HOST_NAME="com.sudipnext.hermes_chrome_control"
+LEGACY_LAUNCHER_NAME="hermes-chrome-control-host"
 GECKO_ID="hermes-chrome-control@sudipnext.github.io"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mcp_entry="$repo_root/mcp-server/dist/main.js"
@@ -68,16 +71,18 @@ fi
 
 if [[ $uninstall -eq 1 ]]; then
   for dir in "${targets[@]}"; do
-    for f in "$dir/$HOST_NAME.json" "$dir/$LAUNCHER_NAME"; do
+    for f in "$dir/$HOST_NAME.json" "$dir/$LAUNCHER_NAME" "$dir/$LEGACY_HOST_NAME.json" "$dir/$LEGACY_LAUNCHER_NAME"; do
       if [[ -e "$f" ]]; then rm -f "$f" && echo "removed $f"; fi
     done
     # Drop the directory only if we left it empty.
     rmdir "$dir" 2>/dev/null || true
   done
-  if [[ -n "$firefox_dir" && -e "$firefox_dir/$HOST_NAME.json" ]]; then
-    rm -f "$firefox_dir/$HOST_NAME.json" "$firefox_dir/$LAUNCHER_NAME" && echo "removed $firefox_dir/$HOST_NAME.json"
-    rmdir "$firefox_dir" 2>/dev/null || true
-  fi
+  for name in "$HOST_NAME:$LAUNCHER_NAME" "$LEGACY_HOST_NAME:$LEGACY_LAUNCHER_NAME"; do
+    if [[ -n "$firefox_dir" && -e "$firefox_dir/${name%%:*}.json" ]]; then
+      rm -f "$firefox_dir/${name%%:*}.json" "$firefox_dir/${name#*:}" && echo "removed $firefox_dir/${name%%:*}.json"
+    fi
+  done
+  [[ -z "$firefox_dir" ]] || rmdir "$firefox_dir" 2>/dev/null || true
   exit 0
 fi
 
@@ -88,7 +93,7 @@ if [[ -z "$node_bin" || ! -x "$node_bin" ]]; then
 fi
 
 # Hermes reads mcp_servers from ~/.hermes/config.yaml; tools show up as
-# mcp_chrome_<tool>. YAML double-quoted strings need \ and " escaped.
+# mcp_browser_control_<tool>. YAML double-quoted strings need \ and " escaped.
 yaml_quote() {
   local s="${1//\\/\\\\}"
   printf '"%s"' "${s//\"/\\\"}"
@@ -99,11 +104,11 @@ print_hermes_config() {
 Hermes MCP config: add this to ~/.hermes/config.yaml (install.sh does not edit it):
 
 mcp_servers:
-  chrome:
+  browser-control:
     command: $(yaml_quote "$node_bin")
     args: [$(yaml_quote "$mcp_entry")]
 
-Then check it with \`hermes mcp test chrome\` and start a new Hermes session (or /reload mcp).
+Then check it with \`hermes mcp test browser-control\` and start a new Hermes session (or /reload mcp).
 EOF
 }
 
