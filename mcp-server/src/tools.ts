@@ -502,14 +502,19 @@ function registerScriptTools(server: McpServer, bridge: BrowserRouter, dialogs: 
     "js",
     {
       description:
-        "Last resort: run JavaScript in a Hermes tab's page and return its last expression's value as JSON (DOM " +
-        "nodes and functions come back as a short description; top-level await works). Use it only when no other " +
-        "tool can do the step, e.g. reading data the accessibility tree doesn't show. Don't use it to click, type or " +
-        "fill forms (use the action tools), to wait (actions already wait), or after other tools failed on the same " +
-        "step: ask the user instead. Needs the user's approval for the site. Output stops at max_chars (default " +
-        `${DEFAULT_READ_MAX_CHARS}).`,
+        "Last resort: run JavaScript in a Hermes tab and return its last expression's value as JSON (top-level " +
+        "await works). For reading computed data no other tool gives (read_page, find, get_text). Read-only by " +
+        "default: clicks, focus, DOM/attribute/value/style writes, navigation and non-GET fetch fail with " +
+        "js_read_only and change nothing; in Chrome it sees the DOM but not the page's own JS variables. Don't use " +
+        "it to act (click, type, form_input, navigate), to wait (wait_for; no sleeps) or to debug (read_console, " +
+        'read_network; no fetch). mode: "write" runs in the page with no limits, only for a step no tool can do. ' +
+        `Needs the user's approval for the site. Output stops at max_chars (default ${DEFAULT_READ_MAX_CHARS}).`,
       inputSchema: {
         code: z.string().min(1).describe('JavaScript, e.g. "document.title" or "[...document.links].length"'),
+        mode: z
+          .enum(["read", "write"])
+          .optional()
+          .describe('"read" (default): changes to the page are refused. "write": anything goes, as in the console'),
         tabId: inputTabId,
         timeoutMs: z
           .number()

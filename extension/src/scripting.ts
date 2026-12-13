@@ -1,22 +1,39 @@
-// The js tool (Runtime.evaluate in the page) and the dialog tool
-// (Page.handleJavaScriptDialog).
+// The js tool (Runtime.evaluate: read mode in an isolated world, write mode in
+// the page's world) and the dialog tool (Page.handleJavaScriptDialog).
 import {
   DEFAULT_JS_TIMEOUT_MS,
   DEFAULT_READ_MAX_CHARS,
   ErrorCodes,
   MAX_JS_TIMEOUT_MS,
   MAX_READ_MAX_CHARS,
+  JS_MODES,
   MethodError,
   type DialogParams,
+  type JsMode,
   type DialogResult,
   type EvaluateParams,
   type EvaluateResult,
 } from "@hermes-browser-control/shared";
 import { HANDLE_DIALOG_METHOD, type DebuggerSessions } from "./debugger.js";
 import type { TabResolver } from "./input.js";
+import { guardBeginExpression, guardEndExpression, jsTag, type JsGuardReport } from "./js-guard.js";
 
 const MAX_CODE_LENGTH = 100_000;
 const OBJECT_GROUP = "hermes-js";
+/** The isolated world read-mode code runs in (one per frame, reused until it navigates). */
+const READ_WORLD = "hermes-js-read";
+/** A guarded call lets go on its own this long after its timeout (its end never came). */
+const GUARD_GRACE_MS = 5_000;
+
+/** Where a realm's guard controller lives: random per extension run, so a page can't plant one first. */
+export const JS_GUARD_KEY = `__hermesJsGuard_${Math.random().toString(36).slice(2, 10)}`;
+
+let callSeq = 0;
+/** An id for one js call; tags its code (//# sourceURL) so the guard knows it. */
+export function nextJsCallId(): string {
+  callSeq = (callSeq + 1) % 1_000_000;
+  return `${Date.now().toString(36)}${callSeq.toString(36)}`;
+}
 
 interface RemoteObject {
   type: string;
@@ -59,6 +76,7 @@ export interface EvaluateOptions {
   timeoutMs: number;
   maxChars: number;
   awaitPromise: boolean;
+  mode: JsMode;
 }
 
 /** Validate js tool params (shared by Chrome and Firefox). */
@@ -73,18 +91,63 @@ export function parseEvaluateParams(p: EvaluateParams): EvaluateOptions {
   if (!Number.isInteger(maxChars) || maxChars < 100 || maxChars > MAX_READ_MAX_CHARS) {
     throw invalid(`maxChars must be an integer from 100 to ${MAX_READ_MAX_CHARS}`);
   }
-  return { code: p.code, timeoutMs, maxChars, awaitPromise: p.awaitPromise ?? true };
+  const mode = p.mode ?? "read";
+  if (!JS_MODES.includes(mode)) throw invalid('mode must be "read" or "write"');
+  return { code: p.code, timeoutMs, maxChars, awaitPromise: p.awaitPromise ?? true, mode };
 }
 
 /** The js tool result for a rendered value. */
-export function evaluateResult(tabId: number, type: string, output: string, maxChars: number): EvaluateResult {
+export function evaluateResult(
+  tabId: number,
+  type: string,
+  output: string,
+  maxChars: number,
+  mode: JsMode = "read",
+  report?: JsGuardReport | null,
+): EvaluateResult {
   const truncated = output.length > maxChars;
+  const hint = mode === "write" ? writeHint(report) : undefined;
   return {
     tabId,
     type,
     output: truncated ? `${output.slice(0, maxChars)}… (truncated at ${maxChars} of ${output.length} chars)` : output,
     truncated,
+    mode,
+    ...(hint ? { hint } : {}),
   };
+}
+
+const ACTION_TOOLS: Record<string, string> = {
+  click: "click",
+  type: "type or form_input",
+  submit: "click (on the submit button)",
+  focus: "click",
+  navigate: "navigate",
+  scroll: "scroll",
+};
+
+/** Write mode: name the tools for what the code did by hand (clicks, typing, navigation), if any. */
+export function writeHint(report: JsGuardReport | null | undefined): string | undefined {
+  const did = (report?.acted ?? []).filter((kind) => kind in ACTION_TOOLS);
+  if (did.length === 0) return undefined;
+  const tools = [...new Set(did.map((kind) => ACTION_TOOLS[kind]!))];
+  return (
+    `The script did page actions by hand (${did.join(", ")}). Next time use ${tools.join(", ")} ` +
+    "with a target or ref: they wait for the page to settle and report what changed."
+  );
+}
+
+/** The js_read_only error for what read mode refused, or undefined if nothing was. */
+export function readOnlyRefusal(report: JsGuardReport | null | undefined): MethodError | undefined {
+  if (!report || report.blocked.length === 0) return undefined;
+  const list = report.blocked.slice(0, 5).join(", ") + (report.blocked.length > 5 ? ", ..." : "");
+  const changed = report.uncancelled
+    ? ` (${report.uncancelled} had already started and could not be stopped)`
+    : "; it was stopped there and nothing changed";
+  return new MethodError(
+    ErrorCodes.JsReadOnly,
+    `js is read-only by default: the script tried ${list}${changed}. Use click, type, form_input or a target instead, or pass mode: "write"`,
+  );
 }
 
 /** A script_error for an exception's description. */
@@ -105,8 +168,20 @@ export class PageScripts {
 
   async evaluate(params: unknown): Promise<EvaluateResult> {
     const p = (params ?? {}) as EvaluateParams;
-    const { timeoutMs, maxChars, awaitPromise } = parseEvaluateParams(p);
+    const { code, timeoutMs, maxChars, awaitPromise, mode } = parseEvaluateParams(p);
     const tabId = await this.tabId(p);
+    const id = nextJsCallId();
+    // Read mode: an isolated world whose own DOM prototypes refuse changes,
+    // so the page's scripts never see the guard. Write mode: the page's world,
+    // with the same patches only noting what the code did.
+    const contextId = mode === "read" ? await this.readWorld(tabId) : undefined;
+    const guarded = await this.beginGuard(tabId, id, mode, timeoutMs, contextId);
+    if (mode === "read" && !guarded) {
+      throw new MethodError(ErrorCodes.ScriptError, `could not set up read-only js in tab ${tabId}; nothing ran`, undefined, {
+        next: 'Use read_page, find or get_text; pass mode: "write" only if you must',
+        effect: "none",
+      });
+    }
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
@@ -115,19 +190,71 @@ export class PageScripts {
         timeoutMs,
       );
     });
-    let response: EvaluateResponse;
+    let response: EvaluateResponse | undefined;
+    let failure: unknown;
     try {
-      response = await Promise.race([this.run(tabId, p.code!, awaitPromise, timeoutMs), timedOut]);
+      response = await Promise.race([this.run(tabId, code + jsTag(id), awaitPromise, timeoutMs, mode, contextId), timedOut]);
+    } catch (err) {
+      failure = err;
     } finally {
       clearTimeout(timer);
       void this.sessions.send(tabId, "Runtime.releaseObjectGroup", { objectGroup: OBJECT_GROUP }).catch(() => {});
     }
+    const report = guarded ? await this.endGuard(tabId, id, contextId) : undefined;
+    const refused = readOnlyRefusal(report);
+    if (refused) throw refused;
+    if (failure !== undefined || !response) throw failure;
     if (response.exceptionDetails) {
       const ex = response.exceptionDetails;
       const description = ex.exception?.description ?? ex.exception?.value ?? ex.text ?? "the script threw";
       throw scriptThrew(String(description));
     }
-    return evaluateResult(tabId, response.result.type, render(response.result), maxChars);
+    return evaluateResult(tabId, response.result.type, render(response.result), maxChars, mode, report);
+  }
+
+  /** The read-mode isolated world of the tab's main frame (created on first use, then the same one). */
+  private async readWorld(tabId: number): Promise<number> {
+    const tree = await this.sessions.send<{ frameTree?: { frame?: { id?: string } } }>(tabId, "Page.getFrameTree");
+    const frameId = tree?.frameTree?.frame?.id;
+    if (!frameId) throw new MethodError(ErrorCodes.Internal, `tab ${tabId} has no main frame to run js in`);
+    const world = await this.sessions.send<{ executionContextId?: number }>(tabId, "Page.createIsolatedWorld", {
+      frameId,
+      worldName: READ_WORLD,
+    });
+    if (typeof world?.executionContextId !== "number") {
+      throw new MethodError(ErrorCodes.Internal, `could not create the read-only js world in tab ${tabId}`);
+    }
+    return world.executionContextId;
+  }
+
+  /** Install the guard in the call's world and start the call; false if that failed. */
+  private async beginGuard(tabId: number, id: string, mode: JsMode, timeoutMs: number, contextId?: number): Promise<boolean> {
+    try {
+      const reply = await this.sessions.send<EvaluateResponse>(tabId, "Runtime.evaluate", {
+        expression: guardBeginExpression(JS_GUARD_KEY, mode === "read", id, mode, timeoutMs + GUARD_GRACE_MS),
+        returnByValue: true,
+        ...(contextId !== undefined ? { contextId } : {}),
+      });
+      return !reply.exceptionDetails && reply.result?.value === true;
+    } catch (err) {
+      if (mode === "read") throw err;
+      return false;
+    }
+  }
+
+  /** End the call: what read mode refused or write mode saw (undefined if the world is gone). */
+  private async endGuard(tabId: number, id: string, contextId?: number): Promise<JsGuardReport | undefined> {
+    try {
+      const reply = await this.sessions.send<EvaluateResponse>(tabId, "Runtime.evaluate", {
+        expression: guardEndExpression(JS_GUARD_KEY, id),
+        returnByValue: true,
+        ...(contextId !== undefined ? { contextId } : {}),
+      });
+      const value = reply.exceptionDetails ? undefined : (reply.result?.value as JsGuardReport | null | undefined);
+      return value ?? undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -135,7 +262,14 @@ export class PageScripts {
    * hands back a returned promise unawaited; await it here, then fetch the
    * value as JSON.
    */
-  private async run(tabId: number, code: string, awaitPromise: boolean, timeoutMs: number): Promise<EvaluateResponse> {
+  private async run(
+    tabId: number,
+    code: string,
+    awaitPromise: boolean,
+    timeoutMs: number,
+    mode: JsMode,
+    contextId?: number,
+  ): Promise<EvaluateResponse> {
     let response = await this.sessions.send<EvaluateResponse>(tabId, "Runtime.evaluate", {
       expression: code,
       objectGroup: OBJECT_GROUP,
@@ -143,7 +277,9 @@ export class PageScripts {
       awaitPromise: true,
       // Ends synchronous runaway code (loops); the caller's race covers promises.
       timeout: timeoutMs,
-      userGesture: true,
+      // Read mode needs no user activation (and shouldn't open popups).
+      userGesture: mode === "write",
+      ...(contextId !== undefined ? { contextId } : {}),
     });
     if (response.exceptionDetails) return response;
     let result = response.result;

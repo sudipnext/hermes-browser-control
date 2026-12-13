@@ -153,6 +153,8 @@ export const ErrorCodes = {
   DialogOpen: "dialog_open",
   /** The js tool's code threw or ran out of time. */
   ScriptError: "script_error",
+  /** The js tool's code tried to change the page in read mode (the default); it was stopped. */
+  JsReadOnly: "js_read_only",
   /** The page doesn't answer (a script loops, or a navigation never commits even after stopping it). */
   PageUnresponsive: "page_unresponsive",
   /** A screenshot of a tab that isn't showing (background tab, minimized or covered window). */
@@ -262,6 +264,10 @@ export const ERROR_GUIDE: Record<ErrorCode, { next: string; effect: ErrorEffect 
   script_error: {
     next: "Fix the script, or use read_page, find and the action tools instead of js.",
     effect: "partial",
+  },
+  js_read_only: {
+    next: 'Do that step with click, type, form_input or navigate (by target or ref); pass mode: "write" only if no tool can do it',
+    effect: "none",
   },
   page_unresponsive: {
     next: 'Reload with navigate (action "reload") or open the page in a new tab; ask the user if it keeps happening.',

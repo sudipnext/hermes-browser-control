@@ -101,7 +101,8 @@ import {
   type TargetHit,
 } from "./target.js";
 import { getTextLimit, getTextResult, readPageText } from "./page-reader.js";
-import { evaluateResult, parseEvaluateParams, scriptThrew } from "./scripting.js";
+import { installJsGuard, type JsGuardController, type JsGuardReport } from "./js-guard.js";
+import { JS_GUARD_KEY, evaluateResult, nextJsCallId, parseEvaluateParams, readOnlyRefusal, scriptThrew } from "./scripting.js";
 import { TabActivity, asDomQuiet, pageQuiet, type SettleWatch } from "./settle.js";
 import { TrustedInput } from "./trusted-input.js";
 import { pageWaitFor, type PageWaitOutcome, type PageWaitSpec } from "./wait-for.js";
@@ -153,11 +154,21 @@ function viewportMetrics(): { width: number; height: number; pageX: number; page
  * give their completion value; code using top-level await runs as the body
  * of an async function (as an expression first, so `await x` still returns
  * a value). Returns the value rendered as text, like Chrome's js tool.
+ *
+ * Firefox can't eval in a content script (the add-on CSP), so read mode runs
+ * here too, under the guard installJsGuard set up at window[guardKey]: it is
+ * patched in for this call only and acts only on code tagged with its id.
  */
 async function evaluateInPage(
   code: string,
   awaitPromise: boolean,
-): Promise<{ ok: true; type: string; output: string } | { ok: false; error: string }> {
+  guardKey: string,
+  id: string,
+  mode: "read" | "write",
+  ttlMs: number,
+): Promise<
+  ({ ok: true; type: string; output: string } | { ok: false; error: string; noGuard?: boolean }) & { report?: JsGuardReport | null }
+> {
   const describe = (value: unknown): string => {
     if (value === undefined) return "undefined";
     if (typeof value === "number" && (Number.isNaN(value) || !Number.isFinite(value) || Object.is(value, -0))) {
@@ -184,25 +195,33 @@ async function evaluateInPage(
     return Object.prototype.toString.call(value).slice(8, -1);
   };
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (body: string) => () => Promise<unknown>;
+  const guard = (window as unknown as Record<string, JsGuardController | undefined>)[guardKey];
+  if (mode === "read" && !guard) return { ok: false, error: "the read-only guard is not set up in this page", noGuard: true };
+  guard?.begin(id, mode, ttlMs);
+  // The tag lets the guard tell this code from the page's own scripts.
+  const tag = `\n//# sourceURL=hermes-js-${id}`;
+  let outcome: { ok: true; type: string; output: string } | { ok: false; error: string };
   try {
     let value: unknown;
     try {
-      value = (0, eval)(code);
+      value = (0, eval)(code + tag);
     } catch (err) {
       if (!(err instanceof SyntaxError) || !/\bawait\b/.test(code)) throw err;
       let fn: () => Promise<unknown>;
       try {
-        fn = new AsyncFunction(`return (${code}\n);`);
+        fn = new AsyncFunction(`return (${code}\n);${tag}`);
       } catch {
-        fn = new AsyncFunction(code);
+        fn = new AsyncFunction(code + tag);
       }
       value = fn();
     }
     if (awaitPromise && value && typeof (value as { then?: unknown }).then === "function") value = await value;
-    return { ok: true, type: typeof value, output: describe(value) };
+    outcome = { ok: true, type: typeof value, output: describe(value) };
   } catch (err) {
-    return { ok: false, error: describe(err) };
+    outcome = { ok: false, error: describe(err) };
   }
+  const report = guard ? guard.end(id) : null;
+  return { ...outcome, report };
 }
 
 
@@ -559,8 +578,15 @@ export class DomDriver implements Driver {
 
   async evaluate(params: unknown): Promise<EvaluateResult> {
     const p = (params ?? {}) as EvaluateParams;
-    const { code, timeoutMs, maxChars, awaitPromise } = parseEvaluateParams(p);
+    const { code, timeoutMs, maxChars, awaitPromise, mode } = parseEvaluateParams(p);
     const tabId = await this.tabId(p);
+    const id = nextJsCallId();
+    // The guard lives in the page's world (see evaluateInPage); installing it
+    // is a no-op after the first call in a document.
+    const guarded = await this.run<boolean>(tabId, installJsGuard, [JS_GUARD_KEY, false], "MAIN").catch((err) => {
+      if (mode === "read") throw err;
+      return false;
+    });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
       timer = setTimeout(
@@ -571,15 +597,30 @@ export class DomDriver implements Driver {
     let outcome: Awaited<ReturnType<typeof evaluateInPage>>;
     try {
       outcome = await Promise.race([
-        this.run<Awaited<ReturnType<typeof evaluateInPage>>>(tabId, evaluateInPage, [code, awaitPromise], "MAIN"),
+        this.run<Awaited<ReturnType<typeof evaluateInPage>>>(
+          tabId,
+          evaluateInPage,
+          [code, awaitPromise, guarded ? JS_GUARD_KEY : "", id, mode, timeoutMs + 5_000],
+          "MAIN",
+        ),
         timedOut,
       ]);
     } finally {
       clearTimeout(timer);
     }
     if (!outcome) throw new MethodError(ErrorCodes.ScriptError, "the script gave no result");
-    if (!outcome.ok) throw scriptThrew(outcome.error);
-    return evaluateResult(tabId, outcome.type, outcome.output, maxChars);
+    const refused = readOnlyRefusal(outcome.report);
+    if (refused) throw refused;
+    if (!outcome.ok) {
+      if (outcome.noGuard) {
+        throw new MethodError(ErrorCodes.ScriptError, `could not set up read-only js in tab ${tabId}; nothing ran`, undefined, {
+          next: 'Use read_page, find or get_text; pass mode: "write" only if you must',
+          effect: "none",
+        });
+      }
+      throw scriptThrew(outcome.error);
+    }
+    return evaluateResult(tabId, outcome.type, outcome.output, maxChars, mode, outcome.report);
   }
 
   /** Make the tab the active one in its window: captureVisibleTab only sees that. */

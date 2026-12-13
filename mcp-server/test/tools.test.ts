@@ -87,7 +87,7 @@ describe("agent guidance", () => {
     expect(instructions).toBe(SERVER_INSTRUCTIONS);
     const words = instructions.split(/\s+/).length;
     expect(words).toBeGreaterThan(250);
-    expect(words).toBeLessThan(675);
+    expect(words).toBeLessThan(700);
     for (const rule of [
       /status first.*tabs_list.*tab_create/s,
       /"Hermes" tab group/,
@@ -102,6 +102,7 @@ describe("agent guidance", () => {
       /log in, solve a captcha, approve 2FA/,
       /After 2-3 failed attempts .* stop/s,
       /js is the last resort/,
+      /read-only by default.*use wait_for.*use read_network/s,
       /read_console .* read_network .* instead of js/s,
       /pattern, level, status or limit/,
     ]) {

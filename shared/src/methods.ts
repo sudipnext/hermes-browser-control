@@ -477,10 +477,19 @@ export interface FormInputResult extends SettledResult {
 export const DEFAULT_JS_TIMEOUT_MS = 5_000;
 export const MAX_JS_TIMEOUT_MS = 30_000;
 
+export type JsMode = "read" | "write";
+export const JS_MODES: readonly JsMode[] = ["read", "write"];
+
 export interface EvaluateParams {
   tabId?: number;
   /** Expression or statements; the last expression's value is returned. Top-level await works. */
   code: string;
+  /**
+   * "read" (default): changes to the page (clicks, focus, DOM and attribute
+   * writes, navigation, non-GET requests) are refused with js_read_only.
+   * "write": anything goes, as in the page's console.
+   */
+  mode?: JsMode;
   /** Wait for a returned promise (default true). */
   awaitPromise?: boolean;
   /** Default 5000, at most 30000. */
@@ -496,6 +505,10 @@ export interface EvaluateResult {
   /** JSON of the value, or its description when it can't be serialised (DOM nodes, functions). */
   output: string;
   truncated: boolean;
+  /** The mode the code ran in. */
+  mode: JsMode;
+  /** Write mode: the code clicked, typed or navigated; names the tools for that. */
+  hint?: string;
 }
 
 export type DialogType = "alert" | "confirm" | "prompt" | "beforeunload";

@@ -15,7 +15,7 @@ const NOTHING_HAPPENED: Record<string, string> = {
   type: "Nothing was typed.",
   key: "No keys were pressed.",
   form_input: "The field was not changed.",
-  js: "The script did not run.",
+  js: "Nothing changed in the page.",
   dialog: "No dialog was answered.",
   navigate: "The tab did not navigate.",
   tab_create: "No tab was opened.",
