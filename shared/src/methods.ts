@@ -143,6 +143,8 @@ export interface ScreenshotResult {
   labels?: ScreenshotLabel[];
   /** labels: true only: interactive elements in view left unlabeled (over the cap or too small). */
   labelsOmitted?: number;
+  /** Chrome wasn't drawing the tab, so Hermes brought its window to the front first. */
+  focusedWindow?: boolean;
 }
 
 export type MouseButton = "left" | "right" | "middle";
@@ -359,7 +361,10 @@ export interface PointerResult extends ActedOn, SettledResult {
    * (WebDriver BiDi). Absent in Chrome (trusted).
    */
   inputMode?: InputMode;
-  /** Something worth knowing about the target (Firefox: e.g. a canvas that may ignore synthetic events). */
+  /**
+   * Something worth knowing about the action (Firefox: e.g. a canvas that may
+   * ignore synthetic events; Chrome: the tab isn't being drawn, so input is slow).
+   */
   note?: string;
   /**
    * Set when the ref's element had been replaced (the page re-rendered it) and
@@ -370,6 +375,8 @@ export interface PointerResult extends ActedOn, SettledResult {
   scrolledIntoView?: boolean;
   /** drag: the element it started on, when fromRef or fromTarget was used. */
   from?: ActedOn;
+  /** Chrome wasn't drawing the tab, so Hermes made it active and brought its window to the front first. */
+  focusedWindow?: boolean;
 }
 
 export interface InputResult extends ActedOn, SettledResult {
@@ -384,6 +391,10 @@ export interface InputResult extends ActedOn, SettledResult {
   inputMode?: InputMode;
   /** As in PointerResult: the ref was re-resolved to a replacement element. */
   reResolved?: string;
+  /** Chrome: the tab isn't being drawn, so input is slow. */
+  note?: string;
+  /** Chrome wasn't drawing the tab, so Hermes made it active and brought its window to the front first. */
+  focusedWindow?: boolean;
 }
 
 // --- Page reading (accessibility tree) ----------------------------------------

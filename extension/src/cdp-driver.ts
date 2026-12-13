@@ -7,6 +7,7 @@ import { DebuggerSessions, DialogInterrupt, type DebuggerApi } from "./debugger.
 import { DevtoolsCapture } from "./devtools-capture.js";
 import { DevtoolsReader } from "./devtools.js";
 import type { Driver, DriverContext, DriverEffects } from "./driver.js";
+import { DrawingGuard, cdpFrameProbe } from "./drawing.js";
 import { InputController } from "./input.js";
 import { PageReader } from "./page-reader.js";
 import { PageScripts } from "./scripting.js";
@@ -20,6 +21,7 @@ export interface CdpDriverApi {
   debugger: unknown;
   tabs: {
     get(tabId: number): Promise<{ status?: string; url?: string; active?: boolean; windowId?: number }>;
+    update(tabId: number, props: { active: boolean }): Promise<unknown>;
     onUpdated?: { addListener(listener: (tabId: number, change: { status?: string }) => void): void };
   };
   /** For settling in tabs without a debugger session (after navigate or tab_create). */
@@ -30,7 +32,10 @@ export interface CdpDriverApi {
       args: [number, number];
     }): Promise<Array<{ result?: unknown }>>;
   };
-  windows?: { get(windowId: number): Promise<{ state?: string }> };
+  windows: {
+    get(windowId: number): Promise<{ state?: string }>;
+    update(windowId: number, info: { focused: boolean; state?: "normal" }): Promise<unknown>;
+  };
 }
 
 export class CdpDriver implements Driver {
@@ -45,6 +50,7 @@ export class CdpDriver implements Driver {
   private readonly activity: CdpActivity;
   private readonly tabActivity: TabActivity | undefined;
   private readonly capture = new DevtoolsCapture();
+  private readonly drawing: DrawingGuard;
 
   constructor(api: CdpDriverApi, ctx: DriverContext) {
     const { tabs, overlay, emit, log } = ctx;
@@ -102,6 +108,7 @@ export class CdpDriver implements Driver {
       },
     });
     this.reader = new PageReader(tabs, this.sessions);
+    this.drawing = new DrawingGuard({ tabs: api.tabs, windows: api.windows }, cdpFrameProbe(this.sessions), { log });
     this.input = new InputController(tabs, this.sessions, {
       refs: this.reader,
       notifyPointer: (tabId, message) => overlay.pointer(tabId, message),
@@ -110,9 +117,10 @@ export class CdpDriver implements Driver {
       labelSource: (tabId) => this.reader.labelSource(tabId),
       tabView: async (tabId) => {
         const { active, windowId } = await api.tabs.get(tabId);
-        const window = windowId === undefined ? undefined : await api.windows?.get(windowId).catch(() => undefined);
+        const window = windowId === undefined ? undefined : await api.windows.get(windowId).catch(() => undefined);
         return { active, windowState: window?.state };
       },
+      ensureDrawing: (tabId, options) => this.drawing.ensure(tabId, options),
     });
     this.scripts = new PageScripts(tabs, this.sessions);
     this.devtools = new DevtoolsReader(tabs, this.sessions, this.capture);
@@ -121,6 +129,7 @@ export class CdpDriver implements Driver {
   private forgetState(tabId: number): void {
     this.input.forget(tabId);
     this.reader.forget(tabId);
+    this.drawing.forget(tabId);
   }
 
   readonly effects: DriverEffects = {

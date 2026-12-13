@@ -759,11 +759,12 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     {
       description:
         "Screenshot the visible part of a Hermes tab, background tabs included (long side at most 1568 px, at most " +
-        "1.15 megapixels). Returns the image plus width, height, scale (image px per CSS px), viewport and " +
+        "1.15 megapixels); covered windows are raised first. Returns the image plus width, height, " +
+        "scale (image px per CSS px), viewport and " +
         "devicePixelRatio. For text or state, get_text, find or read_page are cheaper. click, scroll, drag and " +
         "mouse_move x/y are pixels of the latest full screenshot; take a new one after the page changes. region " +
         "(same coordinates) returns a zoomed crop and keeps the coordinate frame. labels: true numbers the " +
-        "interactive elements in view on the image (never in the page) and lists them as " +
+        "interactive elements in view on the image and lists them as " +
         "`[3] ref=e41 button \"Save\" (container: Billing)`: when unsure where to click, take a labeled screenshot " +
         "and act by that ref.",
       inputSchema: {

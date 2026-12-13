@@ -161,6 +161,11 @@ export const ErrorCodes = {
   TabHidden: "tab_hidden",
   /** A screenshot of a tab whose window is minimized: Chrome draws nothing there. */
   WindowMinimized: "window_minimized",
+  /**
+   * A screenshot of a tab Chrome isn't drawing (window covered), even after
+   * Hermes tried to bring its window to the front.
+   */
+  NotDrawing: "not_drawing",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
   /** The tool exists, but the Firefox extension can't do it yet. */
@@ -279,8 +284,12 @@ export const ERROR_GUIDE: Record<ErrorCode, { next: string; effect: ErrorEffect 
     next: "Try the screenshot once more; if it fails again, ask the user to bring the window to the front. read_page and get_text work without it.",
     effect: "none",
   },
+  not_drawing: {
+    next: "Ask the user to bring the browser window to the front (Hermes couldn't), then retry. read_page and get_text work meanwhile.",
+    effect: "none",
+  },
   window_minimized: {
-    next: "Ask the user to restore the window (Hermes won't raise it by itself), or use read_page or get_text, which work while minimized.",
+    next: "Ask the user to restore the window (Hermes tried and it stayed minimized), or use read_page or get_text, which work while minimized.",
     effect: "none",
   },
   timeout: {
