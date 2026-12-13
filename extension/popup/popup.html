@@ -41,7 +41,7 @@
   .input-mode strong[data-mode="synthetic"] { color: var(--warn); }
   section { padding: 12px 16px; border-top: 1px solid var(--line); }
   h2 { margin: 0 0 8px; color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
-  .summary { margin: -4px 0 10px; color: var(--muted); font-size: 12px; }
+  .summary { min-height: 1.45em; margin: -4px 0 10px; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
   ul { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow: auto; }
   li { padding: 6px 0; border-bottom: 1px solid var(--line); }
   li:last-child { border-bottom: 0; }
@@ -92,7 +92,7 @@
   .confirm p { margin: 0; }
   button.danger { background: var(--switch-on); color: #fff; }
   button.danger:hover { background: var(--stop-hover); }
-  .note { margin: 8px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--danger-bg); color: var(--danger-text); font-size: 12px; }
+  .note { margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; background: var(--danger-bg); color: var(--danger-text); font-size: 12px; }
   footer { display: flex; gap: 8px; padding: 12px 16px 8px; border-top: 1px solid var(--line); }
   footer button { flex: 1; }
   .meta { margin: 0; padding: 0 16px 12px; color: var(--muted); font-size: 11px; text-align: center; }
@@ -109,15 +109,6 @@
   <span id="connection-detail">Checking the connection…</span>
   <p id="input-mode" class="input-mode" hidden></p>
 </div>
-<section id="approvals-section" hidden>
-  <h2>Waiting for you</h2>
-  <ul id="approvals"></ul>
-</section>
-<section>
-  <h2>Controlled tabs</h2>
-  <ul id="tabs"></ul>
-  <p id="empty" class="empty" hidden>No tabs in the "Hermes" group.</p>
-</section>
 <section>
   <h2>Site access</h2>
   <p id="policy" class="summary"></p>
@@ -132,8 +123,19 @@
       <button id="allow-all-ok" class="danger" type="button">Confirm</button>
     </div>
   </div>
+</section>
+<section id="approvals-section" hidden>
+  <h2>Waiting for you</h2>
+  <ul id="approvals"></ul>
+</section>
+<section>
+  <h2>Controlled tabs</h2>
+  <ul id="tabs"></ul>
+  <p id="empty" class="empty" hidden>No tabs in the "Hermes" group.</p>
+</section>
+<section>
+  <h2>Sites</h2>
   <p id="sites-override" class="note" hidden>Allow all sites is on, so Hermes doesn't ask and this list isn't used. It applies again when you turn the setting off.</p>
-  <h3>Sites you decided on</h3>
   <ul id="sites"></ul>
   <p id="no-sites" class="empty" hidden>None yet. Hermes asks before acting on a new site.</p>
   <details>

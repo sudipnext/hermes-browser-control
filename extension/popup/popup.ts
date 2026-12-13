@@ -1,7 +1,9 @@
-// Toolbar popup: this browser's connection status, site approval prompts,
-// the tabs Hermes controls, site access (a one-line summary, the "Allow all
-// sites" switch, approved sites (revocable), the blocklist editor),
-// Pause/Resume, Stop all and the version.
+// Toolbar popup, top to bottom: this browser's connection status, site
+// access (a one-line summary and the "Allow all sites" switch), site
+// approval prompts, the tabs Hermes controls, approved sites (revocable) and
+// the blocklist editor, Pause/Resume, Stop all and the version. Things that
+// come and go (prompts, the override note) sit below the switch, so it
+// doesn't move under the user's pointer.
 //
 // "Allow all sites" is written here and nowhere else: the agent has no
 // method that changes it. Turning it on takes a confirm step; off is immediate.
@@ -197,7 +199,7 @@ async function renderSites(): Promise<void> {
 async function renderPolicy(decisions: string[]): Promise<void> {
   const stored = await chrome.storage.local.get([StorageKeys.Blocklist, StorageKeys.AllowAllSites]);
   const lines = Array.isArray(stored[StorageKeys.Blocklist]) ? (stored[StorageKeys.Blocklist] as string[]) : DEFAULT_BLOCKLIST;
-  policyEl.textContent = sitePolicySummary({
+  policyEl.textContent = policyEl.title = sitePolicySummary({
     allowAllSites: stored[StorageKeys.AllowAllSites] === true,
     allowed: decisions.filter((d) => d !== "deny").length,
     denied: decisions.filter((d) => d === "deny").length,
