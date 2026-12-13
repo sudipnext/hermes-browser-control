@@ -152,9 +152,25 @@ export function layoutLabels(candidates: LabelCandidate[], m: ImageMapping, max:
     .sort((a, b) => b.score - a.score || a.box.y - b.box.y || a.box.x - b.box.x)
     .slice(0, Math.max(0, max));
   omitted += visible.length - chosen.length;
-  // Reading order: rows of roughly the same top edge, left to right within a row.
-  const row = Math.max(8, BADGE_HEIGHT);
-  chosen.sort((a, b) => Math.floor(a.box.y / row) - Math.floor(b.box.y / row) || a.box.x - b.box.x || a.box.y - b.box.y);
+  // Reading order: top to bottom by rows, left to right within a row. An
+  // element joins a row when it overlaps the row's first element by half its
+  // height and is of similar height (a textarea shares the row of the fields
+  // beside it; a tall scroll box doesn't pull in everything next to it).
+  chosen.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+  const rows: Array<{ anchor: Rect; items: typeof chosen }> = [];
+  const sameRow = (a: Rect, b: Rect): boolean => {
+    const lo = Math.min(a.height, b.height);
+    const hi = Math.max(a.height, b.height);
+    const shared = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+    return hi <= 3 * lo && shared >= lo / 2;
+  };
+  for (const v of chosen) {
+    const row = rows.find((r) => sameRow(r.anchor, v.box));
+    if (row) row.items.push(v);
+    else rows.push({ anchor: v.box, items: [v] });
+  }
+  chosen.length = 0;
+  for (const r of rows) chosen.push(...r.items.sort((a, b) => a.box.x - b.box.x));
 
   const boxes = chosen.map((v) => v.box);
   const placed: Rect[] = [];

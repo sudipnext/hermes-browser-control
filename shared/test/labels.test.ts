@@ -97,6 +97,21 @@ describe("layoutLabels", () => {
     ]);
   });
 
+  it("keeps a tall field in the row of the fields beside it, but not a much taller box", () => {
+    const { labels } = layoutLabels(
+      [
+        cand("notes", { x: 600, y: 135, width: 180, height: 38 }), // taller textarea, top edge higher
+        cand("name", { x: 50, y: 158, width: 180, height: 20 }),
+        cand("go", { x: 790, y: 158, width: 10, height: 20 }),
+        cand("scroller", { x: 0, y: 200, width: 200, height: 120 }),
+        cand("beside", { x: 300, y: 280, width: 80, height: 20 }),
+        cand("inner", { x: 10, y: 230, width: 80, height: 20 }),
+      ],
+      m,
+    );
+    expect(labels.map((l) => l.ref)).toEqual(["name", "notes", "go", "scroller", "inner", "beside"]);
+  });
+
   it("caps the count, keeping the bigger, fully visible elements", () => {
     const candidates: LabelCandidate[] = [];
     for (let i = 0; i < 70; i++) {
