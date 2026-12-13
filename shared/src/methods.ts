@@ -1,6 +1,6 @@
 // Methods the extension answers, with their params and results. The MCP server
 // calls these over the socket; the extension implements them.
-import type { InputMode } from "./protocol.js";
+import type { BrowserName, InputMode } from "./protocol.js";
 
 /** Title of the tab group the agent may act in. Tabs outside it are off limits. */
 export const HERMES_GROUP_TITLE = "Hermes";
@@ -427,6 +427,10 @@ export const POINTER_MESSAGE_TYPE = "hermes:pointer";
 
 export type PointerAction = "move" | "click" | "drag" | "scroll";
 
+/**
+ * The overlay answers a PointerMessage once the pointer has arrived (at once
+ * when the tab isn't visible or motion is reduced).
+ */
 export interface PointerMessage {
   type: typeof POINTER_MESSAGE_TYPE;
   /** CSS pixels in the viewport. */
@@ -472,6 +476,8 @@ export interface OverlayStateMessage {
   approval: ApprovalRequest | null;
   /** "Allow all sites" is on: the bar says so. */
   allowAllSites: boolean;
+  /** What the agent is doing ("Clicking"), or null when idle. */
+  activity?: string | null;
 }
 
 /** Overlay or popup -> service worker. */
@@ -505,6 +511,10 @@ export interface ControlStatus {
   inputMode?: InputMode;
   /** Why input is synthetic, or where trusted input comes from. */
   inputNote?: string;
+  /** Which browser this extension runs in. */
+  browser?: BrowserName;
+  /** The native host this extension is connected to, when connected. */
+  hostName?: string;
 }
 
 export const DEFAULT_NAVIGATION_TIMEOUT_MS = 15_000;

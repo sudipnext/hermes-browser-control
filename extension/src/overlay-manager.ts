@@ -25,14 +25,24 @@ export interface OverlayState {
   paused: boolean;
   approval: ApprovalRequest | null;
   allowAllSites: boolean;
+  /** What the agent is doing, for the control bar ("Clicking"); null when idle. */
+  activity: string | null;
 }
 
 /** How long to wait for the overlay to confirm it is hidden before capturing anyway. */
 const HIDE_TIMEOUT_MS = 500;
+/**
+ * The longest an action waits for the pointer to arrive: the longest motion
+ * (400 ms, see motion.ts) plus a margin. A page that answers late (busy main
+ * thread) costs at most this.
+ */
+export const POINTER_WAIT_MS = 600;
 
 export class OverlayManager {
   /** Tabs with an injection done or under way, per document (cleared on navigation). */
   private readonly injected = new Map<number, Promise<boolean>>();
+  /** Tabs whose overlay is in this document and listening. */
+  private readonly ready = new Set<number>();
   /** Tabs that should carry the overlay (the debugger is attached). */
   private readonly controlled = new Set<number>();
 
@@ -57,6 +67,7 @@ export class OverlayManager {
     if (!this.controlled.delete(tabId)) return;
     const had = this.injected.has(tabId);
     this.injected.delete(tabId);
+    this.ready.delete(tabId);
     if (had) void this.api.send(tabId, this.stateMessage(tabId, false)).catch(() => {});
   }
 
@@ -64,11 +75,13 @@ export class OverlayManager {
   forget(tabId: number): void {
     this.controlled.delete(tabId);
     this.injected.delete(tabId);
+    this.ready.delete(tabId);
   }
 
   /** The tab started loading a new document: the old overlay is gone. */
   navigated(tabId: number): void {
     this.injected.delete(tabId);
+    this.ready.delete(tabId);
   }
 
   /** Inject the overlay unless this document already has it. Resolves to whether it is there. */
@@ -80,6 +93,7 @@ export class OverlayManager {
         .inject(tabId)
         .then(async () => {
           await this.api.send(tabId, this.stateMessage(tabId, true)).catch(() => {});
+          if (this.injected.get(tabId) === done) this.ready.add(tabId);
           return true;
         })
         .catch((err: unknown) => {
@@ -93,8 +107,26 @@ export class OverlayManager {
     return done;
   }
 
-  pointer(tabId: number, message: PointerMessage): void {
-    void this.ensure(tabId).then((ok) => ok && this.api.send(tabId, message).catch(() => {}));
+  /**
+   * Move the agent pointer. Resolves when it has arrived, so the input lands
+   * as the pointer gets there: the page answers once its animation ended, or
+   * at once when the tab isn't visible (background tab, minimized window)
+   * or the user prefers reduced motion. Never waits longer than
+   * POINTER_WAIT_MS, and doesn't wait on an injection still under way.
+   */
+  pointer(tabId: number, message: PointerMessage): Promise<void> {
+    if (!this.ready.has(tabId)) {
+      void this.ensure(tabId).then((ok) => ok && this.api.send(tabId, message).catch(() => {}));
+      return Promise.resolve();
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      this.api.send(tabId, message).then(
+        () => {},
+        () => {},
+      ),
+      new Promise<void>((r) => (timer = setTimeout(r, POINTER_WAIT_MS))),
+    ]).finally(() => clearTimeout(timer));
   }
 
   /**

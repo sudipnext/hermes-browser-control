@@ -1,11 +1,13 @@
-// Toolbar popup: the "Allow all sites" switch, connection status, the tabs
-// Hermes controls, site approval prompts, approved sites (revocable), the
-// blocklist editor, Pause/Resume and Stop all.
+// Toolbar popup: this browser's connection status, site approval prompts,
+// the tabs Hermes controls, site access (a one-line summary, the "Allow all
+// sites" switch, approved sites (revocable), the blocklist editor),
+// Pause/Resume, Stop all and the version.
 //
 // "Allow all sites" is written here and nowhere else: the agent has no
 // method that changes it. Turning it on takes a confirm step; off is immediate.
 import {
   APPROVAL_DECISION_MESSAGE_TYPE,
+  BROWSER_LABELS,
   CONTROL_MESSAGE_TYPE,
   DEFAULT_BLOCKLIST,
   StorageKeys,
@@ -16,6 +18,7 @@ import {
   type ControlMessage,
   type ControlStatus,
 } from "@hermes-browser-control/shared";
+import { connectionText, sitePolicySummary } from "../src/popup-text.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $<HTMLElement>("status");
@@ -33,6 +36,12 @@ const allowAll = $<HTMLInputElement>("allow-all");
 const allowAllConfirm = $<HTMLElement>("allow-all-confirm");
 const sitesOverride = $<HTMLElement>("sites-override");
 const inputModeEl = $<HTMLElement>("input-mode");
+const connectionEl = $<HTMLElement>("connection");
+const connectionDetail = $<HTMLElement>("connection-detail");
+const policyEl = $<HTMLElement>("policy");
+const versionEl = $<HTMLElement>("version");
+const version = chrome.runtime.getManifest().version;
+versionEl.textContent = `Version ${version}`;
 
 let paused = false;
 
@@ -62,9 +71,14 @@ let lastApprovals = "";
 function render(status: ControlStatus | undefined): void {
   if (!status) return;
   paused = status.paused;
-  const state = !status.connected ? "disconnected" : status.paused ? "paused" : "connected";
-  statusEl.dataset.state = state;
-  statusEl.textContent = state === "disconnected" ? "Disconnected" : state === "paused" ? "Paused" : "Connected";
+  const connection = connectionText(status);
+  statusEl.dataset.state = connection.state;
+  statusEl.textContent = connection.status;
+  connectionEl.dataset.state = connection.state;
+  connectionDetail.textContent = connection.detail;
+  connectionEl.title = status.hostName ? `Native host: ${status.hostName}` : "";
+  const browserLabel = status.browser ? BROWSER_LABELS[status.browser] : "";
+  versionEl.textContent = [`Version ${version}`, browserLabel].filter(Boolean).join(" · ");
   pause.textContent = status.paused ? "Resume" : "Pause";
   // Firefox: trusted (WebDriver BiDi) or synthetic input, and why.
   inputModeEl.hidden = !status.connected || !status.inputMode || !status.inputNote;
@@ -176,6 +190,19 @@ async function renderSites(): Promise<void> {
   );
   // While Allow all sites is on, its note replaces "No sites allowed yet".
   noSites.hidden = entries.length > 0 || !sitesOverride.hidden;
+  await renderPolicy(entries.map(([, decision]) => decision));
+}
+
+/** The one-line summary at the top of Site access. */
+async function renderPolicy(decisions: string[]): Promise<void> {
+  const stored = await chrome.storage.local.get([StorageKeys.Blocklist, StorageKeys.AllowAllSites]);
+  const lines = Array.isArray(stored[StorageKeys.Blocklist]) ? (stored[StorageKeys.Blocklist] as string[]) : DEFAULT_BLOCKLIST;
+  policyEl.textContent = sitePolicySummary({
+    allowAllSites: stored[StorageKeys.AllowAllSites] === true,
+    allowed: decisions.filter((d) => d !== "deny").length,
+    denied: decisions.filter((d) => d === "deny").length,
+    blocked: parseBlockList(lines).rules.length,
+  });
 }
 
 async function loadBlocklist(): Promise<void> {
@@ -196,11 +223,13 @@ async function saveBlocklist(): Promise<void> {
   delete blocklistStatus.dataset.error;
   await chrome.storage.local.set({ [StorageKeys.Blocklist]: lines });
   blocklistStatus.textContent = "Saved";
+  await renderSites();
 }
 
 async function resetBlocklist(): Promise<void> {
   await chrome.storage.local.remove(StorageKeys.Blocklist);
   await loadBlocklist();
+  await renderSites();
 }
 
 async function loadAllowAll(): Promise<void> {
