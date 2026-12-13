@@ -4,10 +4,14 @@
 //   CdpDriver (Chrome): chrome.debugger / CDP, trusted input.
 //   DomDriver (Firefox): scripting.executeScript and tabs.captureVisibleTab.
 import type { BrowserName, InputMode, MethodError } from "@hermes-browser-control/shared";
+import type { EffectsEnv } from "./effects.js";
 import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import type { OverlayManager } from "./overlay-manager.js";
 import type { SettleWatch } from "./settle.js";
 import type { TabController } from "./tabs.js";
+
+/** The page side of effects reports: the probe, refs, and (Firefox) dialogs seen. */
+export type DriverEffects = Pick<EffectsEnv, "probe" | "probeIdOfRef" | "refsFor" | "currentDialog">;
 
 export interface DriverContext {
   tabs: TabController;
@@ -52,6 +56,8 @@ export interface Driver {
    * `settled`: the action already waited for the page to settle.
    */
   afterAction(tabId: number, options?: { settled?: boolean }): Promise<void>;
+  /** The page side of effects reports (effects.ts); without it actions report none. */
+  readonly effects?: DriverEffects;
   /** The tab left the Hermes group: let go of it. */
   release(tabId: number): Promise<void>;
   /** The tab closed. */

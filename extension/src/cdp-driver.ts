@@ -3,7 +3,7 @@
 import { Events, type MethodError } from "@hermes-browser-control/shared";
 import { CdpActivity } from "./cdp-activity.js";
 import { DebuggerSessions, DialogInterrupt, type DebuggerApi } from "./debugger.js";
-import type { Driver, DriverContext } from "./driver.js";
+import type { Driver, DriverContext, DriverEffects } from "./driver.js";
 import { InputController } from "./input.js";
 import { PageReader } from "./page-reader.js";
 import { PageScripts } from "./scripting.js";
@@ -95,6 +95,12 @@ export class CdpDriver implements Driver {
     this.input.forget(tabId);
     this.reader.forget(tabId);
   }
+
+  readonly effects: DriverEffects = {
+    probe: (tabId, options) => this.reader.effectsProbe(tabId, options),
+    probeIdOfRef: (tabId, ref) => this.reader.probeIdOfRef(tabId, ref),
+    refsFor: (tabId, ids) => this.reader.refsForProbe(tabId, ids),
+  };
 
   isAttached(tabId: number): boolean {
     return this.sessions.isAttached(tabId);

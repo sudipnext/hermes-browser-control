@@ -10,6 +10,7 @@
 // gets a new registry (and token), which is how refs go stale on navigation.
 import { OVERLAY_HOST_ATTRIBUTE, sensitiveFieldReason } from "@hermes-browser-control/shared";
 import { checkActionable, type Actionability, type ActionabilityOptions } from "./actionability.js";
+import { effectsProbe, type ProbeOptions, type ProbeResult } from "./effects-probe.js";
 import { INTERACTIVE_ROLES, type AXNode, type AXProperty, type Box } from "./ax-tree.js";
 import {
   DIALOG_EVENT,
@@ -1326,6 +1327,11 @@ function actionable(id: number, tok: string, opts: ActionabilityOptions): Promis
 // --- Dialogs ------------------------------------------------------------------------
 
 /** Dialogs the MAIN-world patch reported since the last call. */
+/** The effects probe (effects-probe.ts), with this agent's element ids and document token. */
+function probeEffects(options: ProbeOptions): ProbeResult {
+  return { ...effectsProbe(options, idOf), token: registry.token };
+}
+
 function takeDialogs(): DialogRecord[] {
   return registry.dialogs.splice(0);
 }
@@ -1351,6 +1357,7 @@ const api = {
   selectorHits,
   actionable,
   takeDialogs,
+  probeEffects,
 };
 
 export type DomAgent = typeof api;

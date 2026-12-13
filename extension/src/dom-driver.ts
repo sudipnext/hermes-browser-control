@@ -84,7 +84,8 @@ import {
 import { rematch, RefRegistry } from "./refs.js";
 import type { DomAgent } from "./dom-agent.js";
 import { DIALOG_EVENT, type AgentFailure, type DialogRecord, type DomFrame, type DomSnapshot, type PointOut } from "./dom-protocol.js";
-import type { Driver, DriverContext } from "./driver.js";
+import type { Driver, DriverContext, DriverEffects } from "./driver.js";
+import type { ProbeResult } from "./effects-probe.js";
 import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import { imageDimensions } from "./image-size.js";
 import { dragEnds, outsideViewport, reResolvedOf, resolvePoint, sensitiveFieldError, type TabResolver } from "./input.js";
@@ -439,6 +440,24 @@ export class DomDriver implements Driver {
   watchSettle(tabId: number): SettleWatch {
     return this.activity.watch(tabId);
   }
+
+  readonly effects: DriverEffects = {
+    probe: (tabId, options) => this.agent<ProbeResult>(tabId, "probeEffects", options),
+    // Refs are keyed by the agent's element ids, which the probe uses too.
+    probeIdOfRef: async (tabId, ref) => {
+      const found = this.registries.get(tabId)?.lookup(ref);
+      return found?.kind === "live" ? found.entry.key : undefined;
+    },
+    refsFor: async (tabId, ids) => {
+      const { snapshot, registry } = await this.snapshot(tabId);
+      const wanted = new Set(ids);
+      const out = new Map<number, string>();
+      for (const [ref, target] of snapshot.refs) if (wanted.has(target.backendNodeId)) out.set(target.backendNodeId, ref);
+      registry.markIssued(out.values());
+      return out;
+    },
+    currentDialog: (tabId) => this.dialogs.get(tabId),
+  };
 
   async afterAction(tabId: number): Promise<void> {
     // Dialogs don't block in Firefox (see the header): report the ones the action opened.

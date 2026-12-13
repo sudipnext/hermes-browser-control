@@ -12,6 +12,7 @@ import {
   APPROVAL_TIMEOUT_MS,
   DEFAULT_JS_TIMEOUT_MS,
   DEFAULT_NAVIGATION_TIMEOUT_MS,
+  EFFECTS_BRIEF_LINES,
   Events,
   MAX_JS_TIMEOUT_MS,
   DEFAULT_READ_MAX_CHARS,
@@ -22,6 +23,7 @@ import {
   MAX_WAIT_MS,
   Methods,
   type DialogInfo,
+  type Effects,
   type GetTextResult,
   type PingResult,
   type ReadPageResult,
@@ -34,6 +36,7 @@ import {
 } from "@hermes-browser-control/shared";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { SocketBridge } from "./bridge.js";
+import { renderEffects } from "./effects-text.js";
 import { formatToolError, toolErrorParts } from "./errors.js";
 import { BrowserRouter, NO_BROWSER_MESSAGE } from "./router.js";
 
@@ -44,8 +47,34 @@ const STATUS_TIMEOUT_MS = 5_000;
 const ACT_OPTIONS = { timeoutMs: APPROVAL_TIMEOUT_MS + 30_000 };
 
 function ok(value: unknown): CallToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(compactSettled(value), null, 2) }] };
+  const { rest, effects } = splitEffects(compactSettled(value));
+  const fx = renderEffects(effects);
+  // The effects report is a second text block, so the first stays plain JSON.
+  return {
+    content: [{ type: "text", text: JSON.stringify(rest, null, 2) }, ...(fx ? [{ type: "text" as const, text: fx }] : [])],
+  };
 }
+
+/** An action result's effects report is rendered as text after the JSON, not inside it. */
+function splitEffects(value: unknown): { rest: unknown; effects?: Effects } {
+  if (!value || typeof value !== "object" || !("effects" in value)) return { rest: value };
+  const { effects, ...rest } = value as { effects?: Effects };
+  return { rest, ...(effects && typeof effects === "object" ? { effects } : {}) };
+}
+
+/** Tool descriptions: what an action's result reports. */
+const EFFECTS_NOTE =
+  "an Effects report (navigation, new tabs, dialogs, the target's new state, what appeared or changed, with " +
+  "refs, or no visible change). Read it before checking further; screenshot only for visual checks.";
+
+/** Optional on every action: how much of its effects to report. */
+const report = z
+  .enum(["brief", "full", "none"])
+  .optional()
+  .describe(
+    'What the result reports about the action\'s effects: "brief" (default; page changes capped at ' +
+      `${EFFECTS_BRIEF_LINES} lines), "full" (more lines, and the focused element), "none" (skip it, slightly faster).`,
+  );
 
 /** An action's settled {waitedMs, reason} becomes one short string: "quiet after 212 ms". */
 export function compactSettled(value: unknown): unknown {
@@ -327,7 +356,8 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
         `Load a URL in a tab of the ${group} group, or go back, forward or reload, and wait for the page to load. ` +
         "Pass exactly one of url or action. Returns the tab; loaded=false means it was still loading at timeoutMs, " +
         "which is often fine: check with find or get_text instead of waiting. Refs from earlier read_page calls " +
-        "die with the old page. data: URLs only open with tab_create.",
+        "die with the old page. data: URLs only open with tab_create. The Effects report lists what is in view on the " +
+        "new page, with refs.",
       inputSchema: {
         url: z
           .string()
@@ -337,6 +367,7 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
         tabId: tabId.optional().describe("Tab to navigate; defaults to the active tab of the Hermes group"),
         timeoutMs,
         settle,
+        report,
       },
     },
     (args) => call(() => bridge.request(Methods.Navigate, args, { timeoutMs: replyTimeout(args.timeoutMs) })),
@@ -523,7 +554,8 @@ function registerPageTools(server: McpServer, bridge: BrowserRouter): void {
         "value or label; an array for multi-selects), a checkbox or radio (true/false), or the whole text of a text " +
         "input, textarea or contenteditable editor. Prefer it to clicking through native selects or retyping a " +
         "field. Use type instead when a site reacts to keystrokes (autocomplete, search-as-you-type). Password, card " +
-        "and one-time-code fields are refused: the user fills those. Returns the control's ref, role, name and new value.",
+        "and one-time-code fields are refused: the user fills those. Returns the control's ref, role, name and new " +
+        `value, and ${EFFECTS_NOTE}`,
       inputSchema: {
         ref: ref("Control", false),
         target: target('Control, e.g. { label: "Email" } or { role: "combobox", name: "Size" },'),
@@ -532,6 +564,7 @@ function registerPageTools(server: McpServer, bridge: BrowserRouter): void {
           .describe("Option value/label, true/false, or text"),
         tabId: inputTabId,
         settle,
+        report,
       },
     },
     (args) =>
@@ -651,9 +684,8 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     "click",
     {
       description:
-        `Click a point or element in a Hermes tab. ${coordsNote} Returns the CSS-pixel point clicked, once the ` +
-        "page settled. Then verify with the cheapest signal (get_text, find, read_page) rather than a screenshot. " +
-        "Avoid clicks likely to open an alert/confirm unless the task needs them.",
+        `Click a point or element in a Hermes tab. ${coordsNote} Returns, once the page settled, the point clicked ` +
+        `and ${EFFECTS_NOTE} Avoid clicks likely to open an alert/confirm unless the task needs them.`,
       inputSchema: {
         x: coord("X"),
         y: coord("Y"),
@@ -664,6 +696,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         modifiers: z.string().optional().describe('Keys held during the click, e.g. "ctrl" or "shift+ctrl"'),
         tabId: inputTabId,
         settle,
+        report,
       },
     },
     (args) => checked(targetError(args), () => bridge.request(Methods.Click, args, ACT_OPTIONS)),
@@ -672,8 +705,10 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
   server.registerTool(
     "mouse_move",
     {
-      description: `Move the mouse to a point or element in a Hermes tab, to hover (menus, tooltips). ${coordsNote}`,
-      inputSchema: { x: coord("X"), y: coord("Y"), ref: ref(), target: target(), tabId: inputTabId },
+      description:
+        `Move the mouse to a point or element in a Hermes tab, to hover (menus, tooltips). ${coordsNote} Returns ` +
+        `the point and ${EFFECTS_NOTE}`,
+      inputSchema: { x: coord("X"), y: coord("Y"), ref: ref(), target: target(), tabId: inputTabId, report },
     },
     (args) => checked(targetError(args), () => bridge.request(Methods.MouseMove, args, ACT_OPTIONS)),
   );
@@ -684,7 +719,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
       description:
         "Drag with the left button: press at the start (fromRef, fromTarget or fromX/fromY), move to the end " +
         `(toRef, toTarget or toX/toY) in steps, release. For sliders, sortable lists, drawing. ${coordsNote} ` +
-        "The end may be covered (a drop zone under a preview).",
+        "The end may be covered (a drop zone under a preview). Returns an Effects report (see click).",
       inputSchema: {
         fromX: coord("Start X"),
         fromY: coord("Start Y"),
@@ -697,6 +732,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         steps: z.number().int().min(1).max(100).optional().describe("Intermediate mouse moves (default 10)"),
         tabId: inputTabId,
         settle,
+        report,
       },
     },
     (args) =>
@@ -713,7 +749,8 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
       description:
         `Scroll with the mouse wheel at a point or element, scrolling whatever is under it. ${coordsNote} ` +
         "deltaY > 0 scrolls down, deltaX > 0 right, in CSS pixels; with a ref or target and no delta, scrolls it " +
-        "into view. Actions and read_page already cover the whole page: scroll only to load more or to look.",
+        "into view. Actions and read_page already cover the whole page: scroll only to load more or to look. " +
+        "Returns an Effects report (see click).",
       inputSchema: {
         x: coord("X"),
         y: coord("Y"),
@@ -723,6 +760,7 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         deltaY: z.number().optional().describe("Vertical scroll amount in CSS px"),
         tabId: inputTabId,
         settle,
+        report,
       },
     },
     (args) =>
@@ -739,13 +777,14 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         "Type text into a Hermes tab as keystrokes: into the element ref or target (clicked first to focus it), or " +
         "else into the focused element. Text is inserted where the cursor is; to replace a field's value use form_input, or " +
         'key "ctrl+a" first. Use key for Enter, Tab and shortcuts. Never type passwords, card numbers or codes: ' +
-        "such fields are refused, and the user enters them.",
+        `such fields are refused, and the user enters them. Returns ${EFFECTS_NOTE}`,
       inputSchema: {
         text: z.string().min(1).describe("Text to insert"),
         ref: ref("Field to click and type into (optional):", false),
         target: target("Field to click and type into (optional), e.g. { label: \"Email\" },"),
         tabId: inputTabId,
         settle,
+        report,
       },
     },
     (args) =>
@@ -763,8 +802,8 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
         'Press keys in the focused element of a Hermes tab. One or more combos separated by spaces, e.g. "Enter", ' +
         '"ctrl+a", "shift+Tab", "ctrl+a Delete". Modifiers: ctrl, shift, alt, meta (cmd). Named keys: Enter, Tab, ' +
         "Escape, Backspace, Delete, Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12; or a single " +
-        "character. Use type for text.",
-      inputSchema: { keys: z.string().min(1).describe("Key combos separated by spaces"), tabId: inputTabId, settle },
+        `character. Use type for text. Returns ${EFFECTS_NOTE}`,
+      inputSchema: { keys: z.string().min(1).describe("Key combos separated by spaces"), tabId: inputTabId, settle, report },
     },
     (args) => call(() => bridge.request(Methods.Key, args, ACT_OPTIONS)),
   );

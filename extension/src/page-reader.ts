@@ -45,6 +45,7 @@ import {
   stale,
 } from "./ref-tools.js";
 import { describeRef, rematch, RefRegistry, type RefEntry } from "./refs.js";
+import { effectsProbeExpression, probeElements, probeIdOf, type ProbeOptions, type ProbeResult } from "./effects-probe.js";
 import { checkActionable, type Actionability, type ActionabilityOptions } from "./actionability.js";
 import {
   actedOn,
@@ -382,6 +383,86 @@ export class PageReader {
     const { snapshot, url, title, registry } = await this.snapshot(tabId);
     registry.markIssued(snapshot.refs.keys());
     return readResult(tabId, { url, title }, snapshot, options, registry);
+  }
+
+  // --- Effects reports (effects.ts) ------------------------------------------------
+
+  /** Run the effects probe in the tab's top document (page main world). */
+  async effectsProbe(tabId: number, options: ProbeOptions): Promise<ProbeResult> {
+    const { result, exceptionDetails } = await this.sessions.send<{
+      result: { value?: unknown };
+      exceptionDetails?: { text?: string; exception?: { description?: string } };
+    }>(tabId, "Runtime.evaluate", { expression: effectsProbeExpression(options), returnByValue: true });
+    if (exceptionDetails) {
+      throw new MethodError(ErrorCodes.Internal, `effects probe failed: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+    }
+    return result.value as ProbeResult;
+  }
+
+  /** The probe id of a live ref's element (no re-resolution: a replaced element has none). */
+  async probeIdOfRef(tabId: number, ref: string): Promise<number | undefined> {
+    const found = this.registries.get(tabId)?.lookup(ref);
+    if (found?.kind !== "live") return undefined;
+    const {
+      object: { objectId },
+    } = await this.sessions.send<{ object: { objectId?: string } }>(tabId, "DOM.resolveNode", { backendNodeId: found.entry.key });
+    if (!objectId) return undefined;
+    try {
+      const { result } = await this.sessions.send<{ result: { value?: unknown } }>(tabId, "Runtime.callFunctionOn", {
+        functionDeclaration: probeIdOf.toString(),
+        objectId,
+        returnByValue: true,
+      });
+      return typeof result.value === "number" ? result.value : undefined;
+    } finally {
+      this.sessions.send(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
+    }
+  }
+
+  /**
+   * Refs for elements the probe saw, from a fresh snapshot (elements read_page
+   * wouldn't give a ref get none). They are shown to the agent, so issued.
+   */
+  async refsForProbe(tabId: number, ids: number[]): Promise<Map<number, string>> {
+    const out = new Map<number, string>();
+    if (!ids.length) return out;
+    const { result } = await this.sessions.send<{ result: { objectId?: string } }>(tabId, "Runtime.evaluate", {
+      expression: `(${probeElements.toString()})(${JSON.stringify(ids)})`,
+    });
+    if (!result.objectId) return out;
+    const backendByProbe = new Map<number, number>();
+    try {
+      const { result: props } = await this.sessions.send<{ result: Array<{ name: string; value?: { objectId?: string } }> }>(
+        tabId,
+        "Runtime.getProperties",
+        { objectId: result.objectId, ownProperties: true },
+      );
+      await Promise.all(
+        props.map(async (prop) => {
+          const index = Number(prop.name);
+          const objectId = prop.value?.objectId;
+          if (!Number.isInteger(index) || !objectId || ids[index] === undefined) return;
+          try {
+            const { node } = await this.sessions.send<{ node: { backendNodeId: number } }>(tabId, "DOM.describeNode", { objectId });
+            backendByProbe.set(ids[index]!, node.backendNodeId);
+          } catch {
+            // Gone meanwhile.
+          }
+        }),
+      );
+    } finally {
+      this.sessions.send(tabId, "Runtime.releaseObject", { objectId: result.objectId }).catch(() => {});
+    }
+    if (!backendByProbe.size) return out;
+    const { snapshot, registry } = await this.snapshot(tabId);
+    const refByBackend = new Map<number, string>();
+    for (const [ref, target] of snapshot.refs) refByBackend.set(target.backendNodeId, ref);
+    for (const [probeId, backendNodeId] of backendByProbe) {
+      const ref = refByBackend.get(backendNodeId);
+      if (ref) out.set(probeId, ref);
+    }
+    registry.markIssued(out.values());
+    return out;
   }
 
   /** Whether a node still exists and is attached to its document. */

@@ -135,14 +135,90 @@ export interface Settled {
   reason: SettleReason;
 }
 
-/** Action params: settle false returns right after the input, without waiting for the page. */
+/**
+ * Action params: settle false returns right after the input, without waiting
+ * for the page. report: how much of the action's effects to return.
+ */
 export interface SettleParams {
   settle?: boolean;
+  report?: EffectsReport;
 }
 
-/** Action results carry how the page settled (absent with settle: false). */
+/** Action results carry how the page settled (absent with settle: false) and what the action did. */
 export interface SettledResult {
   settled?: Settled;
+  effects?: Effects;
+}
+
+// --- Effects of an action -------------------------------------------------------
+
+/**
+ * How much an action reports about what it changed: "brief" (default; page
+ * changes capped at EFFECTS_BRIEF_LINES), "full" (up to EFFECTS_FULL_LINES,
+ * plus the focused element even if it didn't move), "none" (nothing, no cost).
+ */
+export type EffectsReport = "brief" | "full" | "none";
+
+export const EFFECTS_BRIEF_LINES = 15;
+export const EFFECTS_FULL_LINES = 200;
+
+/** An element named in an effects report. Name and value are page content. */
+export interface EffectElement {
+  /** Its ref, the one read_page and find show (when it could be resolved). */
+  ref?: string;
+  role: string;
+  /** Accessible name; for alerts and status messages, their text. */
+  name: string;
+  value?: string;
+  /** e.g. "checked", "expanded", "disabled". */
+  states?: string[];
+}
+
+/** An element whose name, value or state changed: changes like "unchecked -> checked". */
+export interface EffectChange extends EffectElement {
+  changes: string[];
+}
+
+/** A tab the action opened. */
+export interface EffectTab {
+  tabId: number;
+  url: string;
+  /** In the Hermes group, so the tools can use it. */
+  inHermesGroup: boolean;
+}
+
+/**
+ * What an action did, measured around it: navigation, tabs, dialogs, the
+ * element acted on, focus, and a diff of the interactive elements, landmarks,
+ * headings and live regions in the viewport before and after.
+ */
+export interface Effects {
+  /** The tab's URL changed (newDocument: a new page loaded, else same-page history). */
+  navigated?: { from: string; to: string; title?: string; newDocument: boolean };
+  tabsOpened?: EffectTab[];
+  /** The action closed its own tab. */
+  tabClosed?: boolean;
+  /** A JavaScript dialog opened. Its message is page content. */
+  dialog?: { type: DialogType; message: string; answered?: "accepted" | "dismissed" };
+  /** The element acted on and its state afterwards; gone: no longer visible on the page. */
+  target?: EffectChange & { gone?: boolean };
+  /** The focused element afterwards (brief: only when focus moved elsewhere than the target). */
+  focus?: EffectElement;
+  /** The window scrolled (CSS px). */
+  scrolled?: { fromX: number; fromY: number; toX: number; toY: number };
+  /** Alerts and status messages that appeared or changed text (name = their text). */
+  announced?: EffectElement[];
+  added?: EffectElement[];
+  changed?: EffectChange[];
+  removed?: EffectElement[];
+  /** After a navigation or scroll: what is now in the viewport. */
+  inView?: EffectElement[];
+  /** Page-change lines left out by the cap. */
+  more?: number;
+  /** Nothing visible changed: no navigation, tab, dialog, state change or element added or removed. */
+  noChange?: boolean;
+  /** Why some of it couldn't be measured. */
+  note?: string;
 }
 
 /**
@@ -460,6 +536,7 @@ export interface InterruptedByDialogResult {
   tabId: number;
   dialog: DialogInfo;
   note: string;
+  effects?: Effects;
 }
 
 /** Extension -> MCP server events (Event.event). */

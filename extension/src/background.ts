@@ -9,6 +9,7 @@ import {
   Events,
   HERMES_GROUP_TITLE,
   MethodError,
+  Methods,
   LEGACY_NATIVE_HOST_NAME,
   NATIVE_HOST_NAME,
   StorageKeys,
@@ -21,6 +22,7 @@ import {
 } from "@hermes-browser-control/shared";
 import { AgentControl, STOPPED_MESSAGE } from "./control.js";
 import type { Driver, DriverContext } from "./driver.js";
+import { beginEffects, type EffectsEnv } from "./effects.js";
 import { createHandlers, dispatch } from "./handlers.js";
 import { NativeConnection } from "./native-connection.js";
 import { OverlayManager } from "./overlay-manager.js";
@@ -181,6 +183,34 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
   });
   api.tabs.onActivated.addListener(() => userActivity());
 
+  // Effects reports: the driver probes the page, the tabs API sees new and closed tabs.
+  const effectsEnv: EffectsEnv | undefined = driver.effects && {
+    probe: (tabId, options) => driver.effects!.probe(tabId, options),
+    probeIdOfRef: (tabId, ref) => driver.effects!.probeIdOfRef(tabId, ref),
+    refsFor: (tabId, ids) => driver.effects!.refsFor(tabId, ids),
+    ...(driver.effects.currentDialog ? { currentDialog: (tabId: number) => driver.effects!.currentDialog!(tabId) } : {}),
+    tabInfo: async (tabId) => {
+      const tab = await api.tabs.get(tabId);
+      return { url: tab.url || tab.pendingUrl || "", title: tab.title ?? "", ...(tab.groupId !== undefined ? { groupId: tab.groupId } : {}) };
+    },
+    isHermesGroup: (groupId) => tabs.isHermesGroup(groupId),
+    onTabCreated: (listener) => {
+      const fn = (tab: chrome.tabs.Tab) => listener({ ...(tab.id !== undefined ? { id: tab.id } : {}), ...(tab.openerTabId !== undefined ? { openerTabId: tab.openerTabId } : {}) });
+      api.tabs.onCreated.addListener(fn);
+      return () => api.tabs.onCreated.removeListener(fn);
+    },
+    onTabRemoved: (listener) => {
+      const fn = (tabId: number) => listener(tabId);
+      api.tabs.onRemoved.addListener(fn);
+      return () => api.tabs.onRemoved.removeListener(fn);
+    },
+  };
+  /** Navigate on a tab Hermes doesn't hold yet only reports the URL: probing it would attach. */
+  const startEffects = (tabId: number, method: string, params: unknown) =>
+    beginEffects(effectsEnv!, tabId, method, params, {
+      probePage: method !== Methods.Navigate || driver.isAttached(tabId),
+    });
+
   const handlers = gateHandlers(
     createHandlers({
       version: api.runtime.getManifest().version,
@@ -199,6 +229,7 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       beforePageWork: (tabId) => driver.beforePageWork(tabId),
       afterAction: (tabId, options) => driver.afterAction(tabId, options),
       ...(driver.watchSettle ? { watchSettle: (tabId: number) => driver.watchSettle!(tabId) } : {}),
+      ...(driver.effects ? { effects: (tabId: number, method: string, params: unknown) => startEffects(tabId, method, params) } : {}),
     },
   );
   // Not supported in this browser: answer before any gate or prompt.

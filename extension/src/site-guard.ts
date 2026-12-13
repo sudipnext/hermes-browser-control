@@ -29,11 +29,13 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
   type BlockRule,
+  type Effects,
   type InterruptedByDialogResult,
   type Settled,
 } from "@hermes-browser-control/shared";
 import { settle, type SettleWatch } from "./settle.js";
 import { DialogInterrupt } from "./debugger.js";
+import { wantsEffects, type EffectsSession, type FinishInput } from "./effects.js";
 import type { Handler } from "./handlers.js";
 
 /** The slice of chrome.storage.StorageArea used here. */
@@ -317,6 +319,37 @@ export interface GateOptions {
    * an approved action: makes sure the page can answer.
    */
   beforePageWork?: (tabId: number) => Promise<unknown>;
+  /**
+   * Starts measuring an action's effects (effects.ts) just before it runs;
+   * the gate adds the report to the result as `effects`.
+   */
+  effects?: (tabId: number, method: string, params: unknown) => Promise<EffectsSession | undefined>;
+}
+
+async function startEffects(options: GateOptions, tabId: number, method: string, params: unknown): Promise<EffectsSession | undefined> {
+  if (!options.effects || !wantsEffects(method, params)) return undefined;
+  try {
+    return await options.effects(tabId, method, params);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Finish an effects session; undefined if that failed (the action itself still happened). */
+async function finishEffects(session: EffectsSession | undefined, input: FinishInput): Promise<Effects | undefined> {
+  if (!session) return undefined;
+  try {
+    return await session.finish(input);
+  } catch {
+    return undefined;
+  } finally {
+    session.dispose();
+  }
+}
+
+function withEffects(result: unknown, effects: Effects | undefined): unknown {
+  if (!effects || !result || typeof result !== "object") return result;
+  return { ...result, effects };
 }
 
 /** Wait for the page to settle; undefined if that failed (the action itself still happened). */
@@ -379,16 +412,29 @@ export function gateHandlers(
       const p = (params ?? {}) as { tabId?: unknown; url?: unknown; action?: unknown };
       if (gate === "open") {
         if (typeof p.url === "string") await guard.assertAllowed(p.url, "opening");
-        const result = (await handler(params)) as { tab?: { id?: number; url?: string }; loaded?: boolean };
-        // A redirect, or back/forward, can still land on a blocked page.
-        if (result?.tab?.url) await guard.assertAllowed(result.tab.url, "the tab went to");
+        // navigate reports where it went and what is on the new page.
+        let fx: EffectsSession | undefined;
+        if (method === Methods.Navigate && options.effects && wantsEffects(method, params)) {
+          const tabId = await tabs.resolveTab(p.tabId).then((t) => t.id, () => undefined);
+          if (typeof tabId === "number") fx = await startEffects(options, tabId, method, params);
+        }
+        let result: { tab?: { id?: number; url?: string }; loaded?: boolean };
+        try {
+          result = (await handler(params)) as typeof result;
+          // A redirect, or back/forward, can still land on a blocked page.
+          if (result?.tab?.url) await guard.assertAllowed(result.tab.url, "the tab went to");
+        } catch (err) {
+          fx?.dispose();
+          throw err;
+        }
         // The page loaded; give what it does next (hydration, first fetches) a moment too.
         const tabId = result?.tab?.id;
+        let out: unknown = result;
         if (typeof tabId === "number" && tabId >= 0 && result.loaded && wantsSettle(method, params)) {
           const settled = await settleWatch(startWatch(options, tabId), "load");
-          if (settled) return { ...result, settled };
+          if (settled) out = { ...result, settled };
         }
-        return result;
+        return withEffects(out, await finishEffects(fx, { result }));
       }
       const tab = await tabs.resolveTab(p.tabId);
       await guard.assertAllowed(tabUrl(tab));
@@ -415,7 +461,9 @@ export function gateHandlers(
         }
         let result: unknown;
         await options.beforePageWork?.(tab.id!);
-        // Watch from before the input, so a navigation or request it starts is seen.
+        // Measure from before the input (a cheap page probe), then watch, so
+        // a navigation or request the input starts is seen.
+        const fx = await startEffects(options, tab.id!, method, params);
         const watch = wantsSettle(method, params) ? startWatch(options, tab.id!) : undefined;
         try {
           result = await handler(params);
@@ -423,8 +471,13 @@ export function gateHandlers(
           watch?.dispose();
           // The action opened a dialog: it happened, and the page now waits on the dialog.
           if (err instanceof DialogInterrupt) {
-            return interruptedResult(err, watch ? { settled: { waitedMs: 0, reason: "dialog" } satisfies Settled } : undefined);
+            const effects = await finishEffects(fx, { dialog: err.dialog });
+            return interruptedResult(err, {
+              ...(watch ? { settled: { waitedMs: 0, reason: "dialog" } satisfies Settled } : {}),
+              ...(effects ? { effects } : {}),
+            });
           }
+          fx?.dispose();
           throw err;
         }
         const settled = await settleWatch(watch, "action");
@@ -432,10 +485,12 @@ export function gateHandlers(
         try {
           await options.afterAction?.(tab.id!, { settled: settled !== undefined });
         } catch (err) {
-          if (err instanceof DialogInterrupt) return interruptedResult(err, result);
+          if (err instanceof DialogInterrupt) {
+            return interruptedResult(err, withEffects(result, await finishEffects(fx, { result, dialog: err.dialog })));
+          }
           // The action itself succeeded; a failed probe doesn't change that.
         }
-        return result;
+        return withEffects(result, await finishEffects(fx, { result }));
       }
       if (method !== Methods.Find) await options.beforePageWork?.(tab.id!);
       return handler(params);

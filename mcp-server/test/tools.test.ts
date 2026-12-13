@@ -87,7 +87,7 @@ describe("agent guidance", () => {
     expect(instructions).toBe(SERVER_INSTRUCTIONS);
     const words = instructions.split(/\s+/).length;
     expect(words).toBeGreaterThan(250);
-    expect(words).toBeLessThan(550);
+    expect(words).toBeLessThan(575);
     for (const rule of [
       /status first.*tabs_list.*tab_create/s,
       /"Hermes" tab group/,
@@ -149,7 +149,7 @@ describe("MCP tools", () => {
       ].sort(),
     );
     const navigate = tools.find((t) => t.name === "navigate")!;
-    expect(Object.keys(navigate.inputSchema.properties ?? {}).sort()).toEqual(["action", "browser", "settle", "tabId", "timeoutMs", "url"]);
+    expect(Object.keys(navigate.inputSchema.properties ?? {}).sort()).toEqual(["action", "browser", "report", "settle", "tabId", "timeoutMs", "url"]);
     // Every browser tool takes `browser`; status and wait don't.
     for (const tool of tools) {
       const has = Object.keys(tool.inputSchema.properties ?? {}).includes("browser");
