@@ -78,7 +78,7 @@ export class RefRegistry {
   record(refs: Map<string, RefTarget>, issued: boolean): void {
     for (const [ref, t] of refs) {
       const prior = this.entries.get(ref);
-      const { backendNodeId, offscreen: _offscreen, ...fingerprint } = t;
+      const { backendNodeId, offscreen: _offscreen, box: _box, ...fingerprint } = t;
       this.entries.set(ref, { ...fingerprint, key: backendNodeId, issued: issued || (prior?.issued ?? false) });
     }
   }
@@ -103,7 +103,7 @@ export class RefRegistry {
     const prior = this.byKey.get(target.backendNodeId);
     if (prior !== undefined && prior !== ref && !this.entries.get(prior)?.issued) this.entries.delete(prior);
     if (prior === undefined || !this.entries.has(prior)) this.byKey.set(target.backendNodeId, ref);
-    const { backendNodeId, offscreen: _offscreen, ...fingerprint } = target;
+    const { backendNodeId, offscreen: _offscreen, box: _box, ...fingerprint } = target;
     const rebound: RefEntry = { ...fingerprint, key: backendNodeId, issued: true };
     this.entries.set(ref, rebound);
     return rebound;

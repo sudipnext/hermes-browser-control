@@ -6,6 +6,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -193,6 +194,45 @@ describe.skipIf(!chromeAvailable)("page reading and refs against Chrome", () => 
     await call("type", { ref: refFor("textbox", "Name"), text: "Ada" });
     expect(await evaluate("document.activeElement.id")).toBe("name");
     expect(await evaluate("document.getElementById('name').value")).toBe("Ada");
+  });
+
+  it("a labeled screenshot of the form lists refs that click and type into the right elements", async () => {
+    const result = await callRaw("screenshot", { labels: true, format: "png" });
+    expect(result.isError, textOf(result)).toBeFalsy();
+    const [image, meta, block] = result.content;
+    expect(image?.type).toBe("image");
+    expect(meta?.type === "text" && JSON.parse(meta.text)).not.toHaveProperty("labels");
+    const listing = block?.type === "text" ? block.text : "";
+    if (process.env.LABELED_SHOT_OUT && image?.type === "image") {
+      writeFileSync(process.env.LABELED_SHOT_OUT, Buffer.from(image.data, "base64"));
+      writeFileSync(`${process.env.LABELED_SHOT_OUT}.txt`, listing);
+    }
+    const lines = listing.split("\n");
+    expect(lines[0]).toMatch(/^Labels \(\d+\)\. Act by ref/);
+    const labeled = (role: string, name: string) => {
+      const line = lines.find((l) => new RegExp(`^\\[\\d+\\] ref=e\\d+ ${role} ${JSON.stringify(name)}( |$)`).test(l));
+      if (!line) throw new Error(`no label for ${role} "${name}" in:\n${listing}`);
+      return line.match(/ref=(e\d+)/)![1]!;
+    };
+    // The same refs read_page gives, numbered 1..n, and only for elements in view.
+    expect(labeled("button", "Go")).toBe(refFor("button", "Go"));
+    expect(labeled("textbox", "Name")).toBe(refFor("textbox", "Name"));
+    expect(lines[1]).toMatch(/^\[1\] /);
+    expect(listing).toMatch(/button "Go" \(container: .*Signup/);
+    expect(listing).not.toContain("Far button");
+    for (const hidden of ["Hidden button", "Invisible button", "Zero button"]) expect(listing).not.toContain(hidden);
+    // The page itself is untouched: nothing was drawn into the DOM.
+    expect(await evaluate("document.querySelectorAll('[data-hermes-label], canvas').length")).toBe(0);
+
+    const goes = await evaluate<number>("state.go");
+    await call("click", { ref: labeled("button", "Go") });
+    expect(await evaluate("state.go")).toBe(goes + 1);
+    await call("type", { ref: labeled("textbox", "Name"), text: "!" });
+    expect(await evaluate("document.activeElement.id")).toBe("name");
+    expect(await evaluate("document.getElementById('name').value")).toBe("Ada!");
+    // Every form control in view got a number.
+    labeled("checkbox", "Agree to terms");
+    labeled("combobox", "Color");
   });
 
   it("form_input sets a select, a checkbox, a radio and a textarea", async () => {

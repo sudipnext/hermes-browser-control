@@ -180,9 +180,13 @@ for each failure:
 - **A tool returns `page_unresponsive`.** The page's renderer doesn't answer: either a
   navigation never committed (the extension already tried stopping it), or a script is
   stuck. Reload the tab or navigate elsewhere.
-- **`screenshot` returns `tab_hidden`.** The tab is in the background or its window is
-  minimized or behind other windows, so Chrome isn't drawing it. Bring it to the
-  front; Hermes won't switch tabs or raise the window by itself.
+- **`screenshot` returns `tab_hidden`.** Chrome drew no frame of the tab in about 6 s.
+  Background tabs and covered windows normally work (Chrome is asked to draw them
+  without switching tabs), so this points at a stalled page or a window Chrome stopped
+  drawing. Try again, then bring the window to the front; Hermes won't switch tabs or
+  raise the window by itself.
+- **`screenshot` returns `window_minimized`.** Chrome draws nothing in a minimized
+  window. Restore it; `read_page` and `get_text` work meanwhile.
 
 ## Architecture
 
@@ -294,7 +298,7 @@ covered (`[target_covered]` names the element on top). Results name what was act
 | `tab_close` | `tabId` | Close a Hermes tab |
 | `tab_select` | `tabId` | Make a Hermes tab the active one |
 | `navigate` | `url?` or `action?` (`back` / `forward` / `reload`), `tabId?`, `timeoutMs?` | Load a URL or move through history; waits for the load (returns `loaded: false` on timeout) |
-| `screenshot` | `tabId?`, `format?` (`jpeg` / `png`), `quality?`, `region?` | Viewport image, long side <= 1568 px, plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop |
+| `screenshot` | `tabId?`, `format?` (`jpeg` / `png`), `quality?`, `region?`, `labels?` | Viewport image (background tabs too, without switching to them), long side <= 1568 px and <= 1.15 megapixels, plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop. `labels: true` draws numbered boxes over up to 60 interactive elements in view onto the image (never into the page) and lists them, e.g. `[3] ref=e41 button "Save" (container: Billing)`; click, type and the other ref tools take that ref |
 | `click` | `x?`, `y?`, `ref?` or `target?`, `button?`, `clickCount?`, `modifiers?`, `tabId?` | Click (left/right/middle, double/triple, with modifiers) |
 | `mouse_move` | `x?`, `y?`, `ref?` or `target?`, `tabId?` | Move the mouse (hover) |
 | `drag` | `fromX?`, `fromY?`, `fromRef?` or `fromTarget?`; `toX?`, `toY?`, `toRef?` or `toTarget?`; `steps?`, `tabId?` | Press, move, release |

@@ -45,6 +45,7 @@ import {
   type PingResult,
   type ReadPageResult,
   type ScreenshotResult,
+  formatLabels,
   BROWSERS,
   BROWSER_LABELS,
   ErrorCodes,
@@ -757,12 +758,14 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
     "screenshot",
     {
       description:
-        "Screenshot the visible part of a Hermes tab (long side at most 1568 px). Returns the image plus width, " +
-        "height, scale (image px per CSS px), viewport and devicePixelRatio. Use it for visual questions (layout, " +
-        "images, canvas) or when refs can't reach an element; to check text or state, get_text, find or read_page " +
-        "are cheaper. click, scroll, drag and mouse_move x/y are pixels of the latest full screenshot; take a new " +
-        "one after the page changes. region (same coordinates) returns a zoomed crop for detail and doesn't change " +
-        "the coordinate frame. In Chrome the tab must be visible (tab_select brings it to the front).",
+        "Screenshot the visible part of a Hermes tab, background tabs included (long side at most 1568 px, at most " +
+        "1.15 megapixels). Returns the image plus width, height, scale (image px per CSS px), viewport and " +
+        "devicePixelRatio. For text or state, get_text, find or read_page are cheaper. click, scroll, drag and " +
+        "mouse_move x/y are pixels of the latest full screenshot; take a new one after the page changes. region " +
+        "(same coordinates) returns a zoomed crop and keeps the coordinate frame. labels: true numbers the " +
+        "interactive elements in view on the image (never in the page) and lists them as " +
+        "`[3] ref=e41 button \"Save\" (container: Billing)`: when unsure where to click, take a labeled screenshot " +
+        "and act by that ref.",
       inputSchema: {
         tabId: inputTabId,
         format: z.enum(["jpeg", "png"]).optional().describe("Image format (default jpeg)"),
@@ -771,18 +774,22 @@ function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
           .object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() })
           .optional()
           .describe("Crop rectangle in screenshot coordinates, rendered at up to device resolution"),
+        labels: z
+          .boolean()
+          .optional()
+          .describe("Number the interactive elements in view on the image and list their refs (default false)"),
       },
     },
     async (args): Promise<CallToolResult> => {
       try {
         const shot = await bridge.request<ScreenshotResult>(Methods.Screenshot, args);
-        const { data, ...meta } = shot;
-        return {
-          content: [
-            { type: "image", data, mimeType: `image/${shot.format}` },
-            { type: "text", text: JSON.stringify(meta) },
-          ],
-        };
+        const { data, labels, labelsOmitted, ...meta } = shot;
+        const content: CallToolResult["content"] = [
+          { type: "image", data, mimeType: `image/${shot.format}` },
+          { type: "text", text: JSON.stringify(meta) },
+        ];
+        if (labels) content.push({ type: "text", text: formatLabels(labels, labelsOmitted) });
+        return { content };
       } catch (err) {
         return fail(err);
       }

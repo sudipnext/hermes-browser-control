@@ -24,6 +24,7 @@ import {
   boxCandidates,
   buildSnapshot,
   findNodes,
+  labelCandidates,
   type AXNode,
   type Box,
   type FrameInput,
@@ -31,7 +32,7 @@ import {
   type Snapshot,
 } from "./ax-tree.js";
 import type { DebuggerSessions } from "./debugger.js";
-import { outsideViewport, sensitiveFieldError, type TabResolver } from "./input.js";
+import { outsideViewport, sensitiveFieldError, type LabelSource, type TabResolver } from "./input.js";
 import {
   checkRefFormat,
   findOptions,
@@ -699,6 +700,12 @@ export class PageReader {
         }),
       );
     }
+  }
+
+  /** Interactive elements in view with their refs, for a labeled screenshot. */
+  async labelSource(tabId: number): Promise<LabelSource> {
+    const { snapshot, registry } = await this.snapshot(tabId);
+    return { candidates: labelCandidates(snapshot), issue: (refs) => registry.markIssued(refs) };
   }
 
   /** Ranked search over a fresh snapshot: no read_page needed first, and refs match read_page's. */

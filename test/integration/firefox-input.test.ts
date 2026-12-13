@@ -364,6 +364,21 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(await page("window.frameClicks")).toBe(1);
   });
 
+  it("a labeled screenshot lists refs drawn on the image that click the right element", async () => {
+    const shot = await callRaw("screenshot", { labels: true });
+    expect(shot.isError, textOf(shot)).toBeFalsy();
+    expect(shot.content[0]?.type).toBe("image");
+    const block = shot.content[2];
+    const listing = block?.type === "text" ? block.text : "";
+    expect(listing).toMatch(/^Labels \(\d+\)\. Act by ref/);
+    const go = listing.match(/^\[\d+\] ref=(e\d+) button "Go"/m)?.[1];
+    expect(go, listing).toBe(refOf(tree, /button "Go"/));
+    expect(listing).not.toMatch(/Hidden button|Zero/);
+    const went = await page("window.went");
+    await call("click", { ref: go });
+    expect(await page("window.went")).toBe(went + 1);
+  });
+
   it("form_input sets a select and a checkbox", async () => {
     expect(await call("form_input", { ref: refOf(tree, /combobox/), value: "Green" })).toMatchObject({ value: "g", inputMode: "synthetic" });
     expect(await page("color.value")).toBe("g");

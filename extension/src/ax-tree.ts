@@ -2,6 +2,7 @@
 // (Accessibility.getFullAXTree, one per frame) into a compact tree of
 // role / name / value / state lines, with short refs (e1, e2, ...) on the
 // nodes an agent acts on. Pure: the CDP calls live in page-reader.ts.
+import type { LabelCandidate } from "@hermes-browser-control/shared";
 
 export interface AXValue {
   type?: string;
@@ -115,6 +116,8 @@ export interface RefTarget extends RefFingerprint {
   backendNodeId: number;
   /** Measured and entirely outside the viewport. */
   offscreen?: boolean;
+  /** Layout box in viewport CSS px, for measured controls (labeled screenshots draw it). */
+  box?: Box;
 }
 
 export interface Snapshot {
@@ -313,9 +316,11 @@ export function buildSnapshot(input: FrameInput, options: BuildOptions = {}): Sn
 
       const props = nodeProps(node, role);
       let offscreen = false;
+      let measured: Box | undefined;
       if (backendId !== undefined && isInteractive(node) && options.boxes?.has(backendId)) {
         const box = options.boxes.get(backendId);
         if (!box || box.width <= 0 || box.height <= 0) return []; // hidden or zero-size
+        measured = box;
         if (options.viewport && !intersects(box, options.viewport)) {
           props.push("offscreen");
           offscreen = true;
@@ -346,6 +351,7 @@ export function buildSnapshot(input: FrameInput, options: BuildOptions = {}): Sn
           looseOrdinal: 0,
           looseTwins: 1,
           ...(offscreen ? { offscreen } : {}),
+          ...(measured ? { box: measured } : {}),
         });
       } else {
         const domId = backendId ?? elementAbove(node, byId);
@@ -762,6 +768,16 @@ export function findNodes(snapshot: Snapshot, q: FindQuery): { matches: FoundNod
   for (const root of snapshot.roots) walk(root, undefined);
   scored.sort((a, b) => b.score - a.score || a.order - b.order);
   return { matches: scored.slice(0, limit).map((s) => s.match), total: scored.length };
+}
+
+/** Measured controls at least partly in the viewport: what a labeled screenshot can number. */
+export function labelCandidates(snapshot: Snapshot): LabelCandidate[] {
+  const out: LabelCandidate[] = [];
+  for (const [ref, t] of snapshot.refs) {
+    if (!t.box || t.offscreen || LANDMARK_ROLES.has(t.role)) continue;
+    out.push({ ref, role: t.role, name: t.name, ...(t.container ? { container: t.container } : {}), box: t.box });
+  }
+  return out;
 }
 
 /** Controls (not landmarks) get an inViewport flag. */

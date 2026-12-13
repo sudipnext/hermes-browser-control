@@ -3,12 +3,15 @@
 import {
   ErrorCodes,
   KeyParseError,
+  MAX_SCREENSHOT_PIXELS,
   MAX_SCREENSHOT_SIDE,
   MethodError,
   POINTER_MESSAGE_TYPE,
   comboToKeyEvents,
   imageScale,
   imageSize,
+  layoutLabels,
+  screenshotLabels,
   parseKeySequence,
   parseModifiers,
   planScreenshot,
@@ -22,6 +25,9 @@ import {
   type ImageFormat,
   type InputResult,
   type KeyParams,
+  type LabelCandidate,
+  type ImageMapping,
+  type PlacedLabel,
   type MouseButton,
   type PointParams,
   type PointerAction,
@@ -61,6 +67,18 @@ export interface RefResolver {
   ): Promise<{ x: number; y: number; ref?: string; role: string; name: string }>;
 }
 
+/** The elements a labeled screenshot may number, and how to mark the numbered refs as shown to the agent. */
+export interface LabelSource {
+  candidates: LabelCandidate[];
+  issue(refs: string[]): void;
+}
+
+export interface TabView {
+  active?: boolean;
+  /** "normal", "minimized", "maximized", "fullscreen" */
+  windowState?: string;
+}
+
 export interface InputControllerOptions {
   /** Element refs; without it, only x/y coordinates are accepted. */
   refs?: RefResolver;
@@ -79,10 +97,28 @@ export interface InputControllerOptions {
   passOverlay?: (tabId: number) => Promise<() => void>;
   /** Long-side limit for screenshots (default 1568). */
   maxScreenshotSide?: number;
-  /** How long Page.captureScreenshot may take before the tab counts as hidden (default 8 s). */
+  /** Area limit for screenshots (default ~1.15 megapixels). */
+  maxScreenshotPixels?: number;
+  /** How long one Page.captureScreenshot attempt may take (default 2 s). */
   captureTimeoutMs?: number;
-  /** Crops, scales and encodes the captured PNG (default: OffscreenCanvas). */
+  /** Capture attempts before giving up (default 3). */
+  captureAttempts?: number;
+  /** How long the throwaway capture of a hidden tab runs before the real one starts (default 150 ms). */
+  drawWaitMs?: number;
+  /** How often to repeat the throwaway capture while a hidden tab's real one is outstanding (default 250 ms; 0: never). */
+  drawKickMs?: number;
+  /** How long reading the viewport may take (default 5 s). */
+  measureTimeoutMs?: number;
+  /**
+   * Whether the tab is the active one in its window, and the window's state
+   * (chrome.tabs / chrome.windows). The page can't tell: with focus emulation
+   * on, a background tab's document.visibilityState reads "visible".
+   */
+  tabView?: (tabId: number) => Promise<TabView>;
+  /** Crops, scales and encodes the captured image (default: OffscreenCanvas). */
   processImage?: ImageProcessor;
+  /** Interactive elements in view with their refs (read_page's), for labeled screenshots. */
+  labelSource?: (tabId: number) => Promise<LabelSource>;
 }
 
 interface LayoutMetrics {
@@ -97,16 +133,39 @@ const DEFAULT_DRAG_STEPS = 10;
 const MAX_DRAG_STEPS = 100;
 const MAX_TEXT_LENGTH = 100_000;
 /**
- * Attaching shows Chrome's "started debugging this browser" banner, which
- * resizes the viewport a moment later. Screenshots taken this soon after
- * attaching wait for the viewport size to settle first.
+ * Attaching the first session shows Chrome's "started debugging this
+ * browser" banner, which resizes the viewport a moment later. A screenshot
+ * taken that soon after waits for the viewport size to settle first; later
+ * attaches (banner already up) don't wait.
  */
-const SETTLE_AFTER_ATTACH_MS = 500;
+const SETTLE_AFTER_BANNER_MS = 500;
 /**
- * Chrome only finishes a capture once the tab produces a frame, which a tab
- * in a covered or minimized window may never do.
+ * One capture attempt. Chrome only finishes a capture once the tab produces
+ * a frame; a hidden tab may never do so on its own, but a later capture
+ * request makes it draw, which is why we retry rather than wait longer.
  */
-const CAPTURE_TIMEOUT_MS = 8_000;
+const CAPTURE_TIMEOUT_MS = 2_000;
+const CAPTURE_ATTEMPTS = 3;
+/** Pause before retrying a capture that failed outright (not one that timed out). */
+const CAPTURE_RETRY_PAUSE_MS = 100;
+/**
+ * A hidden tab's first capture request makes Chrome start drawing it, but
+ * that request itself may only complete seconds later (or never). A second
+ * request shortly after gets the new frame at once. Issued back to back
+ * they don't help, hence the short head start.
+ */
+const DRAW_WAIT_MS = 150;
+/**
+ * A hidden tab draws one frame per capture request, and the real capture
+ * often misses it (the overlay being hidden for it is a DOM change that
+ * wants another frame). Asking again every so often gets it through: in
+ * Chrome 143 repeat captures of a background tab went from 0.2-2.1 s to
+ * 0.2-0.35 s with this (measured).
+ */
+const DRAW_KICK_MS = 250;
+const MEASURE_TIMEOUT_MS = 5_000;
+/** The throwaway capture that makes a hidden tab draw: smallest, fastest encoding. */
+const DRAW_PARAMS = { format: "jpeg", quality: 1, fromSurface: true, optimizeForSpeed: true };
 
 /**
  * Runs in the page: the focused element, looking through shadow roots and
@@ -150,13 +209,62 @@ export function outsideViewport(ref: string, box: { width: number; height: numbe
   );
 }
 
-/** The error for screenshotting a tab Chrome isn't drawing. */
-export function tabHiddenError(tabId: number): MethodError {
+/** Output size in image px of a CSS rectangle at `scale` image px per CSS px. */
+function outputSize(css: Rect, scale: number): { width: number; height: number } {
+  return { width: Math.max(1, Math.round(css.width * scale)), height: Math.max(1, Math.round(css.height * scale)) };
+}
+
+/** The error for a capture that never completed: Chrome isn't drawing the tab. */
+export function tabHiddenError(tabId: number, waitedMs: number): MethodError {
   return new MethodError(
     ErrorCodes.TabHidden,
-    `tab ${tabId} isn't visible (a background tab, or its window is minimized or covered), so Chrome can't ` +
-      "screenshot it",
+    `Chrome drew no frame of tab ${tabId} within ${(waitedMs / 1000).toFixed(1)} s (its window may be covered, or ` +
+      "the page is stalled)",
   );
+}
+
+/** The error for screenshotting a tab in a minimized window. */
+export function windowMinimizedError(tabId: number): MethodError {
+  return new MethodError(
+    ErrorCodes.WindowMinimized,
+    `tab ${tabId} is in a minimized window, where Chrome draws nothing, so it can't be screenshotted`,
+  );
+}
+
+function unresponsiveError(tabId: number, ms: number): MethodError {
+  return new MethodError(
+    ErrorCodes.PageUnresponsive,
+    `the page in tab ${tabId} didn't report its viewport within ${ms / 1000} s (a script may be stuck)`,
+  );
+}
+
+/** Resolves with `p`, or rejects with `error()` after `ms`. */
+function within<T>(p: Promise<T>, ms: number, error: () => Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(error()), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
+const TIMED_OUT = Symbol("timed out");
+
+/**
+ * The first of `promises` to resolve within `ms` (TIMED_OUT if none did);
+ * rejects with the last error once all of them have rejected.
+ */
+function firstResolved<T>(promises: Promise<T>[], ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof TIMED_OUT>((r) => (timer = setTimeout(() => r(TIMED_OUT), ms)));
+  const any = Promise.any(promises).catch((err: unknown) => {
+    throw err instanceof AggregateError ? err.errors.at(-1) : err;
+  });
+  return Promise.race([any, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Capture failures worth another attempt: Chrome's own, not the tab going away or a dialog. */
+function retryable(err: unknown): boolean {
+  return !(err instanceof MethodError) || err.code === ErrorCodes.Internal;
 }
 
 function invalid(message: string): MethodError {
@@ -172,6 +280,7 @@ export class InputController {
   /** Geometry of the last full screenshot per tab: the frame agent coordinates refer to. */
   private readonly geometry = new Map<number, ScreenGeometry>();
   private readonly maxSide: number;
+  private readonly maxPixels: number;
 
   constructor(
     private readonly tabs: TabResolver,
@@ -179,6 +288,7 @@ export class InputController {
     private readonly options: InputControllerOptions = {},
   ) {
     this.maxSide = options.maxScreenshotSide ?? MAX_SCREENSHOT_SIDE;
+    this.maxPixels = options.maxScreenshotPixels ?? MAX_SCREENSHOT_PIXELS;
   }
 
   /** Drop per-tab state (tab closed, debugger detached). */
@@ -192,27 +302,40 @@ export class InputController {
   }
 
   /** Current viewport, DPR, the screenshot plan for it, and whether the tab is showing. */
-  private async measure(tabId: number): Promise<{ geometry: ScreenGeometry; visible: boolean }> {
-    const metrics = await this.sessions.send<LayoutMetrics>(tabId, "Page.getLayoutMetrics");
+  private async measure(tabId: number): Promise<{ geometry: ScreenGeometry; hidden: boolean }> {
+    const [metrics, evaluated] = await Promise.all([
+      this.sessions.send<LayoutMetrics>(tabId, "Page.getLayoutMetrics"),
+      this.sessions.send<{ result?: { value?: { dpr?: unknown; visibility?: unknown } } }>(tabId, "Runtime.evaluate", {
+        expression: VIEW_EXPRESSION,
+        returnByValue: true,
+      }),
+    ]);
     const vv = metrics.cssVisualViewport;
-    const evaluated = await this.sessions.send<{ result?: { value?: { dpr?: unknown; visibility?: unknown } } }>(
-      tabId,
-      "Runtime.evaluate",
-      { expression: VIEW_EXPRESSION, returnByValue: true },
-    );
     const value = evaluated.result?.value;
     const dpr = typeof value?.dpr === "number" ? value.dpr : 1;
-    const plan = planScreenshot(vv.clientWidth, vv.clientHeight, dpr, this.maxSide);
+    const plan = planScreenshot(vv.clientWidth, vv.clientHeight, dpr, this.maxSide, this.maxPixels);
     const { width: _w, height: _h, ...geometry } = plan;
-    return { geometry, visible: value?.visibility !== "hidden" };
+    return { geometry, hidden: value?.visibility === "hidden" };
   }
 
-  /** measure(), but first let a just-attached session's viewport settle. */
+  /**
+   * measure(), bounded in time, after letting the viewport settle if this
+   * session just brought up Chrome's debugging banner.
+   */
   private async settledMeasure(tabId: number): ReturnType<InputController["measure"]> {
     await this.sessions.ensureAttached(tabId);
-    const wait = SETTLE_AFTER_ATTACH_MS - this.sessions.attachedFor(tabId);
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    return this.measure(tabId);
+    if (this.sessions.showedBanner(tabId)) {
+      const wait = SETTLE_AFTER_BANNER_MS - this.sessions.attachedFor(tabId);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    }
+    const ms = this.options.measureTimeoutMs ?? MEASURE_TIMEOUT_MS;
+    const measured = this.measure(tabId);
+    measured.catch(() => {});
+    return within(measured, ms, () => unresponsiveError(tabId, ms));
+  }
+
+  private async tabView(tabId: number): Promise<TabView> {
+    return (await this.options.tabView?.(tabId).catch(() => undefined)) ?? {};
   }
 
   /** The geometry agent coordinates for this tab refer to. */
@@ -225,26 +348,69 @@ export class InputController {
   }
 
   /**
-   * The viewport as a PNG at device pixels. No clip, no captureBeyondViewport:
-   * either makes Chrome emulate a device and resize the tab's view until the
-   * capture completes, which the user sees (and which sticks if the tab never
-   * draws a frame).
+   * The viewport at device pixels, as base64 PNG or JPEG. No clip, no
+   * captureBeyondViewport: either makes Chrome emulate a device and resize
+   * the tab's view until the capture completes, which the user sees (and
+   * which sticks if the tab never draws a frame).
+   *
+   * Chrome answers a capture once the tab draws a frame. A hidden tab
+   * (background tab, covered window) doesn't draw on its own, so: first a
+   * throwaway low-quality capture to wake it, then the real one, with more
+   * throwaway captures every DRAW_KICK_MS while it is outstanding. Each
+   * attempt gets a short timeout, and a retry, being a new capture request,
+   * makes the tab draw again. Whichever outstanding real capture answers
+   * first wins.
    */
-  private async captureViewport(tabId: number): Promise<string> {
-    const shot = this.sessions.send<{ data: string }>(tabId, "Page.captureScreenshot", {
-      format: "png",
-      fromSurface: true,
-    });
-    shot.catch(() => {});
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(tabHiddenError(tabId)), this.options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS);
-    });
+  private async captureViewport(tabId: number, format: ImageFormat, quality: number, hidden: boolean): Promise<string> {
+    const send = (params: object) => {
+      const shot = this.sessions.send<{ data: string }>(tabId, "Page.captureScreenshot", params);
+      shot.catch(() => {});
+      return shot;
+    };
+    const params =
+      format === "png"
+        ? { format: "png", fromSurface: true }
+        : { format: "jpeg", quality, fromSurface: true, optimizeForSpeed: true };
+    const timeoutMs = this.options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
+    const attempts = this.options.captureAttempts ?? CAPTURE_ATTEMPTS;
+    const started = Date.now();
+    if (hidden) await firstResolved([send(DRAW_PARAMS)], this.options.drawWaitMs ?? DRAW_WAIT_MS).catch(() => {});
+    // While a hidden tab's real capture is outstanding, keep asking it to draw.
+    const kickMs = this.options.drawKickMs ?? DRAW_KICK_MS;
+    const kicker = hidden && kickMs > 0 ? setInterval(() => void send(DRAW_PARAMS), kickMs) : undefined;
     try {
-      return (await Promise.race([shot, timeout])).data;
+      return await this.captureAttempts(tabId, send, params, timeoutMs, attempts, started);
     } finally {
-      clearTimeout(timer);
+      clearInterval(kicker);
     }
+  }
+
+  private async captureAttempts(
+    tabId: number,
+    send: (params: object) => Promise<{ data: string }>,
+    params: object,
+    timeoutMs: number,
+    attempts: number,
+    started: number,
+  ): Promise<string> {
+    const outstanding: Promise<{ data: string }>[] = [];
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      outstanding.push(send(params));
+      try {
+        const shot = await firstResolved(outstanding, timeoutMs);
+        if (shot !== TIMED_OUT) return shot.data;
+      } catch (err) {
+        // Every capture so far failed outright.
+        if (!retryable(err)) throw err;
+        lastError = err;
+        outstanding.length = 0;
+        await new Promise((r) => setTimeout(r, CAPTURE_RETRY_PAUSE_MS));
+      }
+    }
+    if ((await this.tabView(tabId)).windowState === "minimized") throw windowMinimizedError(tabId);
+    if (lastError && outstanding.length === 0) throw lastError;
+    throw tabHiddenError(tabId, Date.now() - started);
   }
 
   /**
@@ -255,18 +421,20 @@ export class InputController {
     tabId: number,
     format: ImageFormat,
     quality: number,
+    hidden: boolean,
     dpr: number,
     css: Rect,
     scale: number,
+    labels?: PlacedLabel[],
   ): Promise<{ data: string; width: number; height: number }> {
     const restore = (await this.options.hideOverlay?.(tabId).catch(() => undefined)) ?? (() => {});
-    let png: string;
+    let image: string;
     try {
-      png = await this.captureViewport(tabId);
+      image = await this.captureViewport(tabId, format, quality, hidden);
     } finally {
       restore();
     }
-    const size = imageDimensions(png);
+    const size = imageDimensions(image);
     if (!size) throw new MethodError(ErrorCodes.Internal, "Chrome returned an unreadable screenshot");
     // The capture includes the scrollbars; the CSS viewport doesn't.
     const x0 = clamp(Math.round(css.x * dpr), 0, size.width);
@@ -277,13 +445,12 @@ export class InputController {
     if (crop.width <= 0 || crop.height <= 0) {
       throw new MethodError(ErrorCodes.Internal, `Chrome's ${size.width}x${size.height} screenshot doesn't cover the viewport`);
     }
-    const width = Math.max(1, Math.round(css.width * scale));
-    const height = Math.max(1, Math.round(css.height * scale));
+    const { width, height } = outputSize(css, scale);
     const whole = crop.width === size.width && crop.height === size.height;
-    if (format === "png" && whole && width === size.width && height === size.height) {
-      return { data: png, width, height };
-    }
-    const data = await (this.options.processImage ?? processImage)({ png, crop, width, height, format, quality });
+    // Captured in the requested format already: send it as is when it needs no crop, scaling or labels.
+    if (whole && width === size.width && height === size.height && !labels?.length) return { data: image, width, height };
+    const job = { image, crop, width, height, format, quality, ...(labels?.length ? { labels } : {}) };
+    const data = await (this.options.processImage ?? processImage)(job);
     return { data, width, height };
   }
 
@@ -294,22 +461,24 @@ export class InputController {
     const quality = p.quality === undefined ? 80 : Math.round(finite(p.quality, "quality"));
     if (quality < 1 || quality > 100) throw invalid("quality must be between 1 and 100");
     const tabId = await this.tabId(p);
-    const { geometry: measured, visible } = await this.settledMeasure(tabId);
     // Never activate or focus anything for a screenshot: the user is watching.
-    if (!visible) throw tabHiddenError(tabId);
+    // A hidden tab is captured where it is (see captureViewport).
+    const [{ geometry: measured, hidden: pageHidden }, view] = await Promise.all([
+      this.settledMeasure(tabId),
+      this.tabView(tabId),
+    ]);
+    const hidden = pageHidden || view.active === false || view.windowState === "minimized";
     const dpr = measured.devicePixelRatio;
+
+    if (p.labels !== undefined && typeof p.labels !== "boolean") throw invalid("labels must be true or false");
 
     if (p.region === undefined) {
       const cssWidth = measured.cssWidth;
       const cssHeight = measured.cssHeight;
-      const shot = await this.capture(
-        tabId,
-        format,
-        quality,
-        dpr,
-        { x: 0, y: 0, width: cssWidth, height: cssHeight },
-        dpr * measured.downscale,
-      );
+      const css = { x: 0, y: 0, width: cssWidth, height: cssHeight };
+      const scale = dpr * measured.downscale;
+      const labeled = p.labels ? await this.labels(tabId, css, scale) : undefined;
+      const shot = await this.capture(tabId, format, quality, hidden, dpr, css, scale, labeled?.placed);
       // Map with the size actually produced, so rounding can't skew clicks.
       const geometry: ScreenGeometry = {
         ...measured,
@@ -325,6 +494,7 @@ export class InputController {
         scale: round4(imageScale(geometry)),
         viewport: { width: cssWidth, height: cssHeight },
         devicePixelRatio: dpr,
+        ...labeled?.result,
       };
     }
 
@@ -339,8 +509,9 @@ export class InputController {
       const { width, height } = imageSize(base);
       throw invalid(`region lies outside the screenshot (${width}x${height})`);
     }
-    const scale = regionScale(css.width, css.height, dpr, this.maxSide);
-    const shot = await this.capture(tabId, format, quality, dpr, css, scale);
+    const scale = regionScale(css.width, css.height, dpr, this.maxSide, this.maxPixels);
+    const labeled = p.labels ? await this.labels(tabId, css, scale) : undefined;
+    const shot = await this.capture(tabId, format, quality, hidden, dpr, css, scale, labeled?.placed);
     return {
       tabId,
       data: shot.data,
@@ -351,7 +522,27 @@ export class InputController {
       viewport: { width: base.cssWidth, height: base.cssHeight },
       devicePixelRatio: dpr,
       region,
+      ...labeled?.result,
     };
+  }
+
+  /**
+   * Number the interactive elements that will be on an image of the CSS
+   * rectangle `css` at `scale` image px per CSS px. Measured before the
+   * capture; the boxes are drawn onto the image afterwards, never in the page.
+   */
+  private async labels(
+    tabId: number,
+    css: Rect,
+    scale: number,
+  ): Promise<{ placed: PlacedLabel[]; result: Pick<ScreenshotResult, "labels" | "labelsOmitted"> }> {
+    if (!this.options.labelSource) throw invalid("labeled screenshots are not available here; use read_page or find for refs");
+    const source = await this.options.labelSource(tabId);
+    const { width, height } = outputSize(css, scale);
+    const mapping: ImageMapping = { originX: css.x, originY: css.y, scale, width, height };
+    const { labels, omitted } = layoutLabels(source.candidates, mapping);
+    source.issue(labels.map((l) => l.ref));
+    return { placed: labels, result: { labels: screenshotLabels(labels), labelsOmitted: omitted } };
   }
 
   /** Map the agent's screenshot point to CSS pixels, rejecting points off the screenshot. */
@@ -399,7 +590,8 @@ export class InputController {
     }
   }
 
-  private mouse(tabId: number, params: Record<string, unknown>): Promise<unknown> {
+  private async mouse(tabId: number, params: Record<string, unknown>): Promise<unknown> {
+    await this.sessions.emulateFocus(tabId);
     return this.sessions.send(tabId, "Input.dispatchMouseEvent", params);
   }
 
@@ -521,6 +713,7 @@ export class InputController {
       await this.press(tabId, at.x, at.y, "left", 1, 0);
     }
     await this.assertFocusNotSensitive(tabId);
+    await this.sessions.emulateFocus(tabId);
     await this.sessions.send(tabId, "Input.insertText", { text: p.text });
     return at ? { tabId, ...at } : { tabId };
   }
@@ -553,6 +746,7 @@ export class InputController {
     if (events.some((list) => list.some((e) => e.text !== undefined && e.text !== "\r"))) {
       await this.assertFocusNotSensitive(tabId);
     }
+    await this.sessions.emulateFocus(tabId);
     for (const list of events) {
       for (const event of list) {
         await this.sessions.send(tabId, "Input.dispatchKeyEvent", event);

@@ -19,7 +19,7 @@ const AFTER_ACTION_PROBE_MS = 1_500;
 export interface CdpDriverApi {
   debugger: unknown;
   tabs: {
-    get(tabId: number): Promise<{ status?: string; url?: string }>;
+    get(tabId: number): Promise<{ status?: string; url?: string; active?: boolean; windowId?: number }>;
     onUpdated?: { addListener(listener: (tabId: number, change: { status?: string }) => void): void };
   };
   /** For settling in tabs without a debugger session (after navigate or tab_create). */
@@ -106,6 +106,12 @@ export class CdpDriver implements Driver {
       notifyPointer: (tabId, message) => overlay.pointer(tabId, message),
       hideOverlay: (tabId) => overlay.hide(tabId),
       passOverlay: (tabId) => overlay.passthrough(tabId),
+      labelSource: (tabId) => this.reader.labelSource(tabId),
+      tabView: async (tabId) => {
+        const { active, windowId } = await api.tabs.get(tabId);
+        const window = windowId === undefined ? undefined : await api.windows?.get(windowId).catch(() => undefined);
+        return { active, windowState: window?.state };
+      },
     });
     this.scripts = new PageScripts(tabs, this.sessions);
     this.devtools = new DevtoolsReader(tabs, this.sessions, this.capture);

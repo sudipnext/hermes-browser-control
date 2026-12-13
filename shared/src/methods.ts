@@ -103,6 +103,25 @@ export interface ScreenshotParams {
    * clicks use.
    */
   region?: Rect;
+  /**
+   * Draw numbered boxes over the interactive elements in view onto the image
+   * (never into the page) and list them with their refs in `labels`.
+   */
+  labels?: boolean;
+}
+
+/** One numbered box of a labeled screenshot. */
+export interface ScreenshotLabel {
+  /** The number drawn on the image. */
+  label: number;
+  /** Element ref, usable with click, type and the other ref tools. */
+  ref: string;
+  role: string;
+  name: string;
+  /** Text of the surrounding card/row/form, to tell duplicates apart. */
+  container?: string;
+  /** The element's box on the image, in image pixels (clipped to the image). */
+  box: Rect;
 }
 
 export interface ScreenshotResult {
@@ -120,6 +139,10 @@ export interface ScreenshotResult {
   devicePixelRatio: number;
   /** For region screenshots: the region in full-screenshot coordinates. */
   region?: Rect;
+  /** labels: true only: the numbered elements, in label order. */
+  labels?: ScreenshotLabel[];
+  /** labels: true only: interactive elements in view left unlabeled (over the cap or too small). */
+  labelsOmitted?: number;
 }
 
 export type MouseButton = "left" | "right" | "middle";
