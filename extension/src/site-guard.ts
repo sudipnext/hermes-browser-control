@@ -261,6 +261,7 @@ const GATES: Record<string, Gate> = {
   [Methods.ReadPage]: "read",
   [Methods.Find]: "read",
   [Methods.GetText]: "read",
+  [Methods.WaitFor]: "read",
   [Methods.Click]: "act",
   [Methods.MouseMove]: "act",
   [Methods.Drag]: "act",
@@ -437,7 +438,8 @@ export function gateHandlers(
         }
         return result;
       }
-      if (method !== Methods.Find) await options.beforePageWork?.(tab.id!);
+      // find reads the stored snapshot; wait_for gets the page ready itself (without stopping a pending navigation).
+      if (method !== Methods.Find && method !== Methods.WaitFor) await options.beforePageWork?.(tab.id!);
       return handler(params);
     });
   }

@@ -4,3 +4,4 @@ export * from "./methods.js";
 export * from "./coords.js";
 export * from "./keys.js";
 export * from "./site-policy.js";
+export * from "./wait-for.js";

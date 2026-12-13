@@ -26,6 +26,7 @@ import { NativeConnection } from "./native-connection.js";
 import { OverlayManager } from "./overlay-manager.js";
 import { SiteGuard, gateHandlers } from "./site-guard.js";
 import { HERMES_GROUP_COLOR, TabController, type ChromeLike } from "./tabs.js";
+import { WaitForRunner } from "./wait-for.js";
 
 /** The glow stays on this long after the last request, so it doesn't flicker between calls. */
 const ACTIVE_LINGER_MS = 3_000;
@@ -192,6 +193,15 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       input: driver.input,
       reader: driver.reader,
       scripts: driver.scripts,
+      ...(driver.pageWait && driver.prepareWait
+        ? {
+            waiter: new WaitForRunner(tabs, {
+              prepareWait: (tabId) => driver.prepareWait!(tabId),
+              pageWait: (tabId, spec, ref, maxMs) => driver.pageWait!(tabId, spec, ref, maxMs),
+              ...(driver.watchSettle ? { watchSettle: (tabId: number) => driver.watchSettle!(tabId) } : {}),
+            }),
+          }
+        : {}),
     }),
     guard,
     tabs,

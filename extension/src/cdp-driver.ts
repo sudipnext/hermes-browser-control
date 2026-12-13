@@ -1,6 +1,6 @@
 // Chrome: page work over the DevTools protocol (chrome.debugger). Trusted
 // input, the accessibility tree, Page.captureScreenshot, JavaScript dialogs.
-import { Events, type MethodError } from "@hermes-browser-control/shared";
+import { ErrorCodes, Events, MethodError } from "@hermes-browser-control/shared";
 import { CdpActivity } from "./cdp-activity.js";
 import { DebuggerSessions, DialogInterrupt, type DebuggerApi } from "./debugger.js";
 import type { Driver, DriverContext } from "./driver.js";
@@ -8,6 +8,7 @@ import { InputController } from "./input.js";
 import { PageReader } from "./page-reader.js";
 import { PageScripts } from "./scripting.js";
 import { TabActivity, asDomQuiet, pageQuiet, type SettleWatch } from "./settle.js";
+import { pageWaitFor, type PageWaitOutcome, type PageWaitSpec } from "./wait-for.js";
 
 /** How long an action waits for its post-action dialog probe. */
 const AFTER_ACTION_PROBE_MS = 1_500;
@@ -108,6 +109,46 @@ export class CdpDriver implements Driver {
     if (this.sessions.isAttached(tabId)) return this.activity.watch(tabId);
     // navigate and tab_create don't attach: watch the DOM through scripting.
     return this.tabActivity?.watch(tabId);
+  }
+
+  async prepareWait(tabId: number): Promise<void> {
+    // Not ready(): that stops a navigation pending too long, and wait_for may be waiting for it.
+    await this.sessions.ensureAttached(tabId);
+  }
+
+  async pageWait(tabId: number, spec: PageWaitSpec, ref: string | undefined, maxMs: number): Promise<PageWaitOutcome | "gone"> {
+    const fn = pageWaitFor.toString();
+    let reply: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string }; text?: string } };
+    // The ref is resolved outside the try: stale_ref and invalid_params reach the caller.
+    const objectId = ref !== undefined ? await this.reader.refObject(tabId, ref) : undefined;
+    try {
+      reply = objectId
+        ? await this.sessions.send(tabId, "Runtime.callFunctionOn", {
+            functionDeclaration: fn,
+            objectId,
+            arguments: [{ value: spec }, { value: Math.round(maxMs) }],
+            awaitPromise: true,
+            returnByValue: true,
+          })
+        : await this.sessions.send(tabId, "Runtime.evaluate", {
+            expression: `(${fn}).call(undefined, ${JSON.stringify(spec)}, ${Math.round(maxMs)})`,
+            awaitPromise: true,
+            returnByValue: true,
+          });
+    } catch (err) {
+      // The document went away under the probe (a navigation): the caller runs it again.
+      if (err instanceof MethodError && err.code === ErrorCodes.Internal) return "gone";
+      throw err;
+    }
+    const value = reply?.result?.value;
+    if (reply?.exceptionDetails || !value || typeof value !== "object") {
+      const why = reply?.exceptionDetails?.exception?.description ?? reply?.exceptionDetails?.text;
+      if (why && !/context|destroyed|navigat/i.test(why)) {
+        throw new MethodError(ErrorCodes.Internal, `wait_for could not check the page: ${why.split("\n")[0]}`);
+      }
+      return "gone";
+    }
+    return value as PageWaitOutcome;
   }
 
   async afterAction(tabId: number, options: { settled?: boolean } = {}): Promise<void> {

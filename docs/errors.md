@@ -81,6 +81,7 @@ code instead.
 | `dialog_open` | An alert/confirm/prompt blocks the page |
 | `tab_hidden` | Chrome can't screenshot a tab that isn't visible |
 | `page_unresponsive`, `timeout` | No answer in time; the call may have run |
+| `wait_timeout` | `wait_for`'s conditions didn't hold in time; carries the url, title and visible text near the expected content |
 | `script_error` | The `js` code threw or never finished |
 | `stopped_by_user`, `paused_by_user` | The user pressed Stop or Pause |
 | `debugger_canceled`, `debugger_unavailable` | Chrome's debugger was canceled or can't attach |

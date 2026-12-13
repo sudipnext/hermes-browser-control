@@ -7,6 +7,7 @@ import type { BrowserName, InputMode, MethodError } from "@hermes-browser-contro
 import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import type { OverlayManager } from "./overlay-manager.js";
 import type { SettleWatch } from "./settle.js";
+import type { PageWaitOutcome, PageWaitSpec } from "./wait-for.js";
 import type { TabController } from "./tabs.js";
 
 export interface DriverContext {
@@ -47,6 +48,10 @@ export interface Driver {
    * can be waited for after it (settle.ts). Undefined: nothing to watch with.
    */
   watchSettle?(tabId: number): SettleWatch | undefined;
+  /** wait_for: get the tab ready for page work without stopping a pending navigation. */
+  prepareWait?(tabId: number): Promise<void>;
+  /** wait_for: run pageWaitFor in the tab ("gone": the document went away first). See wait-for.ts. */
+  pageWait?(tabId: number, spec: PageWaitSpec, ref: string | undefined, maxMs: number): Promise<PageWaitOutcome | "gone">;
   /**
    * After an action: throws DialogInterrupt if the action opened a dialog.
    * `settled`: the action already waited for the page to settle.

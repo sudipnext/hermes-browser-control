@@ -22,7 +22,8 @@ Finding and acting
 - Locate elements with find or read_page (filter "interactive" is short) and act by ref: click, type, form_input, scroll, drag, mouse_move. Refs stay valid until the page navigates; after a stale_ref error, read again.
 - Use x/y coordinates only from a fresh screenshot of that tab, never from memory or guesses.
 - Verify with the cheapest signal: the action's own result, then get_text or find, then read_page. Take a screenshot only for visual questions.
-- Don't add fixed sleeps. navigate, tab_create and actions return once the page settled: DOM quiet, requests done, a started navigation loaded (capped at 1.5 s, 8 s with a navigation). Their result says how: settled "quiet", "navigation", "dialog", or "cap" (still busy: check with find or get_text, waiting briefly between checks).
+- Don't add fixed sleeps. After an action, rely on its built-in settle: navigate, tab_create and actions return once the page settled (DOM quiet, requests done, a started navigation loaded; capped at 1.5 s, 8 s with a navigation). Their result says how: settled "quiet", "navigation", "dialog", or "cap".
+- For content that arrives later (results after a search, a spinner ending, an SPA route change), call wait_for with the text, selector, ref or url you expect; it returns as soon as that holds. wait is only for time-based things (animations, rate limits).
 - Avoid steps that open an alert, confirm or prompt. If one opens, tool results say so: handle it with the dialog tool.
 
 Safety

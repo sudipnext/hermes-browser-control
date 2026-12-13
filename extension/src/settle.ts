@@ -54,6 +54,8 @@ export interface ActivityState {
 
 /** One action's view of a tab: what happens from just before the action on. */
 export interface SettleWatch {
+  /** state().inFlight counts real requests (Chrome over CDP); otherwise it is always 0. */
+  readonly seesRequests?: boolean;
   state(): ActivityState;
   /** Calls back on every change of state(); returns the unsubscribe. */
   onChange(listener: () => void): () => void;

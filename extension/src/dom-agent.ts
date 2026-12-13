@@ -615,6 +615,12 @@ function token(): string {
 }
 
 /** Centre point and field info of a ref's element, scrolled into view first unless scroll is false. */
+/** The element behind a ref, or null when it is gone or the page navigated (wait_for looks it up from the same world). */
+function refElement(id: number, tok: string): Element | null {
+  if (tok !== registry.token) return null;
+  return registry.els.get(id)?.deref() ?? null;
+}
+
 function refBox(id: number, tok: string, scroll: boolean): { box: Box; viewport: { width: number; height: number } } {
   const el = element(id, tok);
   if (scroll) {
@@ -1272,6 +1278,7 @@ const api = {
   snapshot,
   token,
   refBox,
+  refElement,
   click,
   mouseMove,
   scroll,
