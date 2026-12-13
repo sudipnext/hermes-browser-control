@@ -165,20 +165,19 @@ export interface PageDiff {
  * Diff two probes of the same tab. Elements count as added only if they were
  * nowhere visible before (so ones that merely scrolled into view aren't),
  * and as removed only if they are nowhere visible after. Alerts and status
- * messages that appear or change text are "announced". After a new document,
- * or a scroll, `inView` lists what is now in the viewport (that wasn't).
- * `skip` leaves elements out (the target, reported on its own).
+ * messages that appear or change text are "announced". After a scroll,
+ * `inView` lists what is now in the viewport (that wasn't). A new document
+ * has nothing to compare: its diff is empty (the report names its first
+ * heading instead). `skip` leaves elements out (the target, reported on its own).
  */
 export function diffProbes(before: ProbeResult, after: ProbeResult, skip: Set<number> = new Set()): PageDiff {
+  if (before.token !== after.token) return emptyDiff(true);
   const inViewAfter = after.els.filter((e) => !e.out);
-  if (before.token !== after.token) {
-    return { newDocument: true, announced: [], added: [], changed: [], removed: [], inView: inViewAfter };
-  }
   const beforeById = new Map(before.els.map((e) => [e.id, e]));
   const beforeInView = new Set(before.els.filter((e) => !e.out).map((e) => e.id));
   const visibleBefore = new Set(before.visible);
   const visibleAfter = new Set(after.visible);
-  const diff: PageDiff = { newDocument: false, announced: [], added: [], changed: [], removed: [], inView: [] };
+  const diff = emptyDiff(false);
   const [bx, by] = before.scroll;
   const [ax, ay] = after.scroll;
   if (bx !== ax || by !== ay) diff.scrolled = { fromX: bx, fromY: by, toX: ax, toY: ay };
@@ -209,6 +208,15 @@ export function diffProbes(before: ProbeResult, after: ProbeResult, skip: Set<nu
     if (!visibleAfter.has(el.id) && !LIVE_ROLES.has(el.role)) diff.removed.push(el);
   }
   return diff;
+}
+
+function emptyDiff(newDocument: boolean): PageDiff {
+  return { newDocument, announced: [], added: [], changed: [], removed: [], inView: [] };
+}
+
+/** The first heading in the viewport (document order). */
+export function firstHeadingInView(probe: ProbeResult): ProbeElement | undefined {
+  return probe.els.find((e) => !e.out && e.role === "heading" && e.name);
 }
 
 /** A dialog that opened usually adds its contents too: list the dialog, then the rest. */
@@ -372,12 +380,19 @@ export async function beginEffects(
     const targetBefore = targetId !== undefined ? before?.els.find((e) => e.id === targetId) : undefined;
     const targetAfter = targetId !== undefined && sameDoc ? after.els.find((e) => e.id === targetId) : undefined;
 
-    // The page diff.
+    // The page diff. After a navigation the page's elements aren't listed
+    // (the whole new page, which find or read_page shows better): only its
+    // first heading. A same-page history change counts too: navigation wins.
     const skip = new Set<number>(targetId !== undefined && sameDoc ? [targetId] : []);
-    const diff = before
-      ? diffProbes(before, after, skip)
-      : { newDocument: true, announced: [], added: [], changed: [], removed: [], inView: after.els.filter((e) => !e.out) };
+    const diff = before ? diffProbes(before, after, skip) : emptyDiff(true);
+    if (effects.navigated) {
+      diff.added = [];
+      diff.changed = [];
+      diff.removed = [];
+      diff.inView = [];
+    }
     if (diff.scrolled) effects.scrolled = diff.scrolled;
+    const heading = effects.navigated ? firstHeadingInView(after) : undefined;
 
     // Focus.
     const focusMoved = sameDoc && after.focus && after.focus.id !== before?.focus?.id && after.focus.id !== targetId;
@@ -407,6 +422,7 @@ export async function beginEffects(
     for (const e of added) want.add(e.id);
     for (const c of changed) want.add(c.el.id);
     for (const e of inView) want.add(e.id);
+    if (heading) want.add(heading.id);
     const refs = want.size ? ((await attempt(() => env.refsFor(tabId, [...want]))) ?? new Map<number, string>()) : new Map<number, string>();
 
     if (targetId !== undefined && sameDoc && (targetAfter || targetBefore)) {
@@ -428,8 +444,9 @@ export async function beginEffects(
     if (changed.length) effects.changed = changed.map((c) => ({ ...toElement(c.el, refs), changes: c.changes }));
     if (removed.length) effects.removed = removed.map((e) => toElement(e, new Map()));
     if (inView.length) effects.inView = inView.map((e) => toElement(e, refs));
+    if (heading) effects.pageHeading = toElement(heading, refs);
     if (more > 0) effects.more = more;
-    if (after.capped) notes.push("the page is large: only part of it was compared");
+    if (after.capped && !effects.navigated) notes.push("the page is large: only part of it was compared");
 
     const targetChanged = (effects.target?.changes.length ?? 0) > 0 || effects.target?.gone === true;
     if (

@@ -215,8 +215,14 @@ export interface Effects {
   added?: EffectElement[];
   changed?: EffectChange[];
   removed?: EffectElement[];
-  /** After a navigation or scroll: what is now in the viewport. */
+  /** After a scroll: what came into the viewport. Not listed after a navigation. */
   inView?: EffectElement[];
+  /**
+   * After a navigation: the first heading in view on the new page. The page's
+   * elements aren't listed (added, changed, removed, inView stay empty):
+   * find or read_page shows them.
+   */
+  pageHeading?: EffectElement;
   /** Page-change lines left out by the cap. */
   more?: number;
   /** Nothing visible changed: no navigation, tab, dialog, state change or element added or removed. */

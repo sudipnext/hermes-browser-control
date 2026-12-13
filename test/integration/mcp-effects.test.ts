@@ -153,13 +153,14 @@ describe.skipIf(!chromeAvailable)("effects reports in Chrome", () => {
     await call("dialog", { action: "accept" });
   });
 
-  it("a link that navigates reports the new URL and what is in view", async () => {
+  it("a link that navigates reports the new URL and the page's first heading, not its elements", async () => {
     await call("navigate", { url: pageUrl });
     const { effects } = await call("click", { ref: await ref("Next page") });
     samples["navigation"] = effects;
     expect(effects).toContain(`- navigated: ${pageUrl} -> ${origin}/next "Next"`);
-    expect(effects).toMatch(/- in view: heading "Arrived"/);
-    expect(effects).toMatch(/- in view: link "Back" e\d+/);
+    expect(effects).toMatch(/- new page: heading "Arrived"( e\d+)? at the top; find or read_page shows its elements/);
+    expect(effects).not.toContain("in view:");
+    expect(effects).not.toContain('link "Back"');
     const nav = await call("navigate", { url: pageUrl });
     samples["navigate"] = nav.effects;
     expect(nav.effects).toContain(`- navigated: ${origin}/next -> ${pageUrl} "Effects test"`);

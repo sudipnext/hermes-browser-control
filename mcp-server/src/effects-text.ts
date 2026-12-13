@@ -28,6 +28,15 @@ export function effectsLines(fx: Effects): string[] {
         ? `navigated: reloaded ${n.to}${title}`
         : `navigated: ${n.from} -> ${n.to}${title}${n.newDocument ? "" : " (same page, history change)"}`,
     );
+    // The new page's elements aren't listed: that would be most of the page.
+    // (Not while a dialog blocks the page: that comes first.)
+    if (!fx.dialog || fx.dialog.answered) {
+      lines.push(
+        fx.pageHeading
+          ? `new page: ${describeElement(fx.pageHeading)} at the top; find or read_page shows its elements`
+          : "new page: find or read_page shows its elements",
+      );
+    }
   }
   for (const t of fx.tabsOpened ?? []) {
     lines.push(
@@ -58,12 +67,15 @@ export function effectsLines(fx: Effects): string[] {
     if (s.fromX !== s.toX) parts.push(`x ${s.fromX} -> ${s.toX}`);
     lines.push(`scrolled: ${parts.join(", ")}`);
   }
+  // After a navigation, page lists are left out (navigation wins).
   for (const a of fx.announced ?? []) lines.push(`${a.role === "alert" ? "alert" : "message"}: ${quote(a.name)}`);
-  for (const c of fx.changed ?? []) lines.push(`changed: ${describeElement(c)} (${c.changes.join("; ")})`);
-  for (const e of fx.added ?? []) lines.push(`added: ${describeElement(e)}`);
-  for (const e of fx.removed ?? []) lines.push(`removed: ${describeElement(e)}`);
-  for (const e of fx.inView ?? []) lines.push(`in view: ${describeElement(e)}`);
-  if (fx.more) lines.push(`+${fx.more} more (find or read_page shows them; report: "full" lists more)`);
+  if (!fx.navigated) {
+    for (const c of fx.changed ?? []) lines.push(`changed: ${describeElement(c)} (${c.changes.join("; ")})`);
+    for (const e of fx.added ?? []) lines.push(`added: ${describeElement(e)}`);
+    for (const e of fx.removed ?? []) lines.push(`removed: ${describeElement(e)}`);
+    for (const e of fx.inView ?? []) lines.push(`in view: ${describeElement(e)}`);
+    if (fx.more) lines.push(`+${fx.more} more (find or read_page shows them; report: "full" lists more)`);
+  }
   if (fx.noChange) lines.push("No visible change detected.");
   if (fx.note) lines.push(`note: ${fx.note}`);
   return lines;

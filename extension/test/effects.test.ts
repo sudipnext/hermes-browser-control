@@ -115,10 +115,11 @@ describe("diffProbes", () => {
     expect(diff.changed).toEqual([]);
   });
 
-  it("treats a new document as a fresh view", () => {
+  it("has nothing to compare after a new document", () => {
     const diff = diffProbes(probe([el(1, "link", "Go")]), probe([el(1, "heading", "Done")], { token: "doc2" }));
     expect(diff.newDocument).toBe(true);
-    expect(diff.inView.map((e) => e.name)).toEqual(["Done"]);
+    expect(diff.inView).toEqual([]);
+    expect(diff.added).toEqual([]);
     expect(diff.removed).toEqual([]);
   });
 
@@ -189,17 +190,37 @@ describe("effects sessions", () => {
     expect(full?.more).toBeUndefined();
   });
 
-  it("reports navigation and the new page", async () => {
+  it("reports navigation and the new page's first heading, not its elements", async () => {
     const f = env([
       probe([el(1, "link", "Checkout")]),
-      probe([el(1, "heading", "Checkout")], { token: "doc2", url: "https://shop.test/checkout", title: "Checkout" }),
+      probe([el(1, "link", "Home"), el(2, "heading", "Checkout"), el(3, "heading", "Items"), el(4, "button", "Pay")], {
+        token: "doc2",
+        url: "https://shop.test/checkout",
+        title: "Checkout",
+      }),
     ]);
     const s = await beginEffects(f.env, 1, Methods.Click, { x: 10, y: 35 });
     const fx = await s.finish({ result: {} });
-    expect(fx?.navigated).toEqual({ from: "https://shop.test/", to: "https://shop.test/checkout", title: "Checkout", newDocument: true });
-    expect(fx?.inView).toEqual([{ ref: "e1", role: "heading", name: "Checkout" }]);
-    expect(fx?.target).toBeUndefined();
-    expect(fx?.noChange).toBeUndefined();
+    expect(fx).toEqual({
+      navigated: { from: "https://shop.test/", to: "https://shop.test/checkout", title: "Checkout", newDocument: true },
+      pageHeading: { ref: "e2", role: "heading", name: "Checkout" },
+    });
+  });
+
+  it("navigation wins over a same-page diff (history change), keeping alerts", async () => {
+    const f = env([
+      probe([el(1, "link", "Tab B"), el(2, "status", "")]),
+      probe([el(1, "link", "Tab B"), el(2, "status", "Loaded"), el(3, "heading", "B"), el(4, "button", "New")], {
+        url: "https://shop.test/b",
+      }),
+    ]);
+    const fx = await (await beginEffects(f.env, 1, Methods.Click, { x: 10, y: 35 })).finish({ result: {} });
+    expect(fx?.navigated).toEqual({ from: "https://shop.test/", to: "https://shop.test/b", title: "Shop", newDocument: false });
+    expect(fx?.pageHeading).toEqual({ ref: "e3", role: "heading", name: "B" });
+    expect(fx?.announced).toEqual([{ role: "status", name: "Loaded" }]);
+    expect(fx?.added).toBeUndefined();
+    expect(fx?.inView).toBeUndefined();
+    expect(fx?.more).toBeUndefined();
   });
 
   it("reports new tabs and whether they are in the Hermes group", async () => {

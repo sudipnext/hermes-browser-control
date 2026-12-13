@@ -374,8 +374,8 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
         `Load a URL in a tab of the ${group} group, or go back, forward or reload, and wait for the page to load. ` +
         "Pass exactly one of url or action. Returns the tab; loaded=false means it was still loading at timeoutMs, " +
         "which is often fine: check with find or get_text instead of waiting. Refs from earlier read_page calls " +
-        "die with the old page. data: URLs only open with tab_create. The Effects report lists what is in view on the " +
-        "new page, with refs.",
+        "die with the old page. data: URLs only open with tab_create. The Effects report names the new page's first " +
+        "heading; find or read_page lists its elements.",
       inputSchema: navigateSchema,
     },
     (args) => call(() => bridge.request(Methods.Navigate, args, { timeoutMs: replyTimeout(args.timeoutMs) })),
