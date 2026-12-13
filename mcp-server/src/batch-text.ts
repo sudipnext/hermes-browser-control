@@ -77,11 +77,16 @@ export function batchHeadline(r: BatchResult): string {
         (s.step > 1 ? `${stepRange(1, s.step - 1)} took effect. ` : "Nothing before it ran. ") +
         `Fix that step (see its error), then continue from step ${s.step} without repeating the earlier ones.`
       );
-    case "dialog":
-      return (
-        `${where}: stopped after step ${s.step} of ${r.total}: it opened ${s.dialog ? dialogText(s.dialog) : "a JavaScript dialog"}` +
-        `${skipped}. Handle it with the dialog tool, then continue from step ${s.step + 1}.`
-      );
+    case "dialog": {
+      const opened = `${where}: stopped after step ${s.step} of ${r.total}: it opened ${s.dialog ? dialogText(s.dialog) : "a JavaScript dialog"}${skipped}.`;
+      if (s.dialog?.answered) {
+        return (
+          `${opened} The page isn't blocked. If that answer is wrong, set the right one with the dialog tool and redo ` +
+          `step ${s.step}; otherwise continue from step ${s.step + 1}.`
+        );
+      }
+      return `${opened} Handle it with the dialog tool, then continue from step ${s.step + 1}.`;
+    }
     case "navigation":
       return (
         `${where}: stopped after step ${s.step} of ${r.total}: the tab navigated${s.from && s.to ? ` from ${s.from} to ${s.to}` : ""}` +

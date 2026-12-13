@@ -205,6 +205,20 @@ describe("batch text", () => {
     expect(stepSummary("form_input", { ref: "e2", role: "checkbox", name: "Terms", checked: true })).toBe('e2 checkbox "Terms", checked');
   });
 
+  it("tells the agent Firefox already answered a dialog", () => {
+    expect(
+      batchHeadline({
+        tabId: 5,
+        ran: 1,
+        total: 2,
+        stopped: { step: 1, reason: "dialog", dialog: { tabId: 5, type: "confirm", message: "Sure?", url: "https://a.test/", answered: "dismissed" } },
+        steps: [],
+      }),
+    ).toBe(
+      'Batch on tab 5: stopped after step 1 of 2: it opened a JavaScript confirm "Sure?" (Firefox answered it at once: dismissed); step 2 skipped. The page isn\'t blocked. If that answer is wrong, set the right one with the dialog tool and redo step 1; otherwise continue from step 2.',
+    );
+  });
+
   it("says when every step ran, and when a navigation stopped the batch", () => {
     expect(batchHeadline({ tabId: 2, ran: 3, total: 3, steps: [] })).toBe("Batch on tab 2: all 3 steps ran.");
     expect(

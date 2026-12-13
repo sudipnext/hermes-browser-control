@@ -205,7 +205,16 @@ describe("batch execution", () => {
     expect(t.finished).toEqual([{ dialog }]);
   });
 
-  it("stops at a dialog Firefox answered (seen through currentDialog)", async () => {
+  it("stops at a dialog Firefox answered, still probing the page (it isn't blocked)", async () => {
+    const t = setup();
+    const dialog: DialogInfo = { tabId: 1, type: "confirm", message: "Sure?", url: "https://shop.test/form", answered: "dismissed" };
+    t.behaviour.set(Methods.Click, () => ({ tabId: 1, dialog }));
+    const result = await runBatch({ steps: [click(), typeStep("y")] }, t.deps);
+    expect(result.stopped).toEqual({ step: 1, reason: "dialog", dialog });
+    expect(t.finished).toEqual([{ result: {} }]);
+  });
+
+  it("stops at a dialog seen through currentDialog after a step that doesn't report dialogs", async () => {
     const t = setup();
     let current: DialogInfo | undefined;
     t.deps.currentDialog = () => current;

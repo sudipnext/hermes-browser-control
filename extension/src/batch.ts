@@ -278,7 +278,8 @@ export async function runBatch(params: unknown, deps: BatchDeps): Promise<BatchR
     const dialog = returned ?? (seen && seen !== dialogBefore ? seen : undefined);
     if (dialog) {
       outcome.dialog = dialog;
-      if (returned) blockingDialog = returned;
+      // Chrome: the page waits on the dialog, so the effects report can't probe it.
+      if (returned && !returned.answered) blockingDialog = returned;
       if (i < batch.steps.length - 1) stopped = { step: i + 1, reason: "dialog", dialog };
       break;
     }

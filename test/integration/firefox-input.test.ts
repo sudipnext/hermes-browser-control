@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mcpServerEntry, sleep } from "./harness.js";
 import { TestFirefox, firefoxAvailable } from "./firefox.js";
+import { FORM_PAGE } from "./form-fixture.js";
 import { SHOP_PAGE } from "./shop-fixture.js";
 
 const INPUT_PAGE = `<!doctype html>
@@ -185,6 +186,7 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
       else if (path === "/frame") res.end(FRAME_PAGE);
       else if (path === "/react") res.end(REACT_PAGE);
       else if (path === "/shop") res.end(SHOP_PAGE);
+      else if (path === "/signup") res.end(FORM_PAGE);
       else res.end(`<!doctype html><title>Page ${path}</title><h1>${path}</h1>`);
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -419,6 +421,39 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(await page("document.getElementById('message').textContent")).toBe("Hello there");
     expect(await page("edits.length > 0")).toBe(true);
     expect(await call("form_input", { target: { label: "Email" }, value: "ada@example.com" })).toMatchObject({ value: "ada@example.com" });
+  });
+
+  it("batch fills the form in one call and stops at a dialog Firefox answered", async () => {
+    await open("/signup");
+    const filled = await callRaw("batch", {
+      steps: [
+        { tool: "type", args: { target: { label: "Full name" }, text: "Ann Lee" } },
+        { tool: "form_input", args: { target: { label: "Email" }, value: "ann@example.com" } },
+        { tool: "form_input", args: { target: { role: "combobox", name: "Country" }, value: "Nepal" } },
+        { tool: "click", args: { target: { role: "radio", name: "Pro" } } },
+        { tool: "form_input", args: { target: { label: "I accept the terms" }, value: true } },
+        { tool: "click", args: { target: { role: "button", name: "Create account" } } },
+        { tool: "wait_for", args: { text: "Welcome, Ann Lee", timeoutMs: 5000 } },
+      ],
+    });
+    expect(filled.isError, textOf(filled)).toBeFalsy();
+    const [steps, effects] = filled.content.map((c) => (c.type === "text" ? c.text : ""));
+    expect(steps).toMatch(/^Batch on tab \d+: all 7 steps ran\./);
+    expect(effects).toMatch(/^Effects/);
+    expect(await page("window.submitted")).toEqual({ name: "Ann Lee", email: "ann@example.com", country: "np", plan: "pro", terms: true });
+
+    const stopped = await callRaw("batch", {
+      steps: [
+        { tool: "click", args: { target: { text: "Clear form" } } },
+        { tool: "type", args: { target: { label: "Email" }, text: "never@example.com" } },
+      ],
+    });
+    expect(stopped.isError, textOf(stopped)).toBeFalsy();
+    expect(textOf(stopped)).toMatch(
+      /stopped after step 1 of 2: it opened a JavaScript confirm "Clear the form\?" \(Firefox answered it at once: dismissed\); step 2 skipped\. The page isn't blocked/,
+    );
+    expect(textOf(stopped)).toMatch(/2\. type: skipped/);
+    expect(await page("email.value")).toBe("ann@example.com");
   });
 
   it("updates a React-style controlled input when typing by ref", async () => {

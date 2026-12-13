@@ -308,6 +308,7 @@ covered (`[target_covered]` names the element on top). Results name what was act
 | `js` | `code`, `timeoutMs?`, `max_chars?`, `tabId?` | Run JavaScript in the page (promises and top-level await); returns the value as JSON |
 | `dialog` | `action` (`accept` / `dismiss`), `text?`, `tabId?` | Answer the open `alert` / `confirm` / `prompt` |
 | `wait` | `ms` | Sleep up to 10 s |
+| `batch` | `steps` (up to 20 `{ tool, args }` of `click`, `type`, `key`, `mouse_move`, `scroll`, `form_input`, `navigate`, `wait_for`, `tab_select`), `tabId?`, `stopOnNavigation?` (default true), `report?` | Run known steps in one call. All are checked first (args, tabs, blocklist, site approval) and nothing runs if one fails. Stops at the first error, a JS dialog, or a URL change by a step other than `navigate`; returns one line per step and one effects report for the whole batch |
 
 Errors come back as tool errors ending in a code in brackets, e.g. `[stale_ref]`,
 `[approval_denied]`, `[stopped_by_user]`, `[page_unresponsive]`.
