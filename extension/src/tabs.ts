@@ -100,7 +100,9 @@ export function normalizeUrl(input: string): string {
   if (!ALLOWED_SCHEMES.has(url.protocol)) {
     throw new MethodError(
       ErrorCodes.InvalidParams,
-      `URL scheme ${url.protocol} is not allowed; use http, https, file or data URLs`,
+      `URL scheme ${url.protocol} is not allowed`,
+      undefined,
+      { next: "Use an http, https, file or data URL." },
     );
   }
   return url.href;
@@ -255,13 +257,13 @@ export class TabController {
     try {
       tab = await this.api.tabs.get(tabId);
     } catch {
-      throw new MethodError(ErrorCodes.TabNotFound, `no tab with id ${tabId}`);
+      throw new MethodError(ErrorCodes.TabNotFound, `there is no tab ${tabId} (it was closed, or the id is wrong)`);
     }
     const groupIds = new Set((await this.hermesGroups()).map((g) => g.id));
     if (!groupIds.has(tab.groupId)) {
       throw new MethodError(
         ErrorCodes.TabNotAllowed,
-        `tab ${tabId} is not in the "${HERMES_GROUP_TITLE}" tab group; only tabs in that group can be controlled`,
+        `tab ${tabId} is not in the "${HERMES_GROUP_TITLE}" tab group, and only tabs in that group can be controlled`,
       );
     }
     return tab;
@@ -317,7 +319,12 @@ export class TabController {
         groupCreated = true;
       }
       const outcome = url === undefined ? "loaded" : await watcher.wait(tabId, timeoutMs);
-      if (outcome === "closed") throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed while loading`);
+      if (outcome === "closed") {
+        throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed while loading`, undefined, {
+          next: "Open the page again with tab_create.",
+          effect: "partial",
+        });
+      }
       return { tab: toInfo(await this.api.tabs.get(tabId)), loaded: outcome === "loaded", groupCreated };
     } finally {
       watcher.dispose();
@@ -351,9 +358,14 @@ export class TabController {
     if (pick) return pick;
     throw new MethodError(
       ErrorCodes.InvalidParams,
-      tabs.length === 0
-        ? `no tabs in the "${HERMES_GROUP_TITLE}" group; create one with tab_create`
-        : "several Hermes tabs could be meant; pass tabId",
+      tabs.length === 0 ? `there are no tabs in the "${HERMES_GROUP_TITLE}" group` : "several Hermes tabs could be meant",
+      undefined,
+      {
+        next:
+          tabs.length === 0
+            ? "Open a tab with tab_create."
+            : "Pass tabId (tabs_list shows the ids), or call tab_select to make one active.",
+      },
     );
   }
 
@@ -376,12 +388,16 @@ export class TabController {
         await (delta < 0 ? this.api.tabs.goBack(tabId) : this.api.tabs.goForward(tabId));
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
-        throw new MethodError(ErrorCodes.InvalidParams, `no page to go ${delta < 0 ? "back" : "forward"} to (${reason})`);
+        throw new MethodError(ErrorCodes.InvalidParams, `there is no page to go ${delta < 0 ? "back" : "forward"} to (${reason})`, undefined, {
+          next: "Load the page you want with navigate and a url.",
+        });
       }
       return;
     }
     if (results[0]?.result === false) {
-      throw new MethodError(ErrorCodes.InvalidParams, `no page to go ${delta < 0 ? "back" : "forward"} to`);
+      throw new MethodError(ErrorCodes.InvalidParams, `there is no page to go ${delta < 0 ? "back" : "forward"} to`, undefined, {
+        next: "Load the page you want with navigate and a url.",
+      });
     }
   }
 
@@ -396,7 +412,9 @@ export class TabController {
     const url = p.url === undefined ? undefined : normalizeUrl(p.url);
     if (url?.startsWith("data:")) {
       // chrome.tabs.update silently ignores data: URLs.
-      throw new MethodError(ErrorCodes.InvalidParams, "Chrome only opens data: URLs in a new tab; use tab_create");
+      throw new MethodError(ErrorCodes.InvalidParams, "Chrome only opens data: URLs in a new tab", undefined, {
+        next: "Open it with tab_create instead of navigate.",
+      });
     }
     const tab = await this.resolveTab(p.tabId);
     const tabId = tab.id!;
@@ -412,7 +430,9 @@ export class TabController {
       } catch (err) {
         if (err instanceof MethodError) throw err;
         const message = err instanceof Error ? err.message : String(err);
-        throw new MethodError(ErrorCodes.InvalidParams, `navigation failed: ${message}`);
+        throw new MethodError(ErrorCodes.InvalidParams, `navigation failed: ${message}`, undefined, {
+          next: "Check the URL; for a site that won't load, tell the user.",
+        });
       }
       const historyStep = p.action === "back" || p.action === "forward";
       const outcome = await watcher.wait(
@@ -421,11 +441,16 @@ export class TabController {
         historyStep ? this.historyStartTimeoutMs : this.startTimeoutMs,
       );
       if (outcome === "closed") {
-        throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed during navigation`);
+        throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed during navigation`, undefined, {
+          next: "Open the page again with tab_create.",
+          effect: "partial",
+        });
       }
       if (outcome === "not_started") {
         const what = historyStep ? `no page to go ${p.action} to` : "Chrome did not start the navigation";
-        throw new MethodError(ErrorCodes.InvalidParams, what);
+        throw new MethodError(ErrorCodes.InvalidParams, what, undefined, {
+          next: historyStep ? "Load the page you want with navigate and a url." : "Check the URL and try again; if it still doesn't load, tell the user.",
+        });
       }
       return { tab: toInfo(await this.api.tabs.get(tabId)), loaded: outcome === "loaded" };
     } finally {

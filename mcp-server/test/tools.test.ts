@@ -8,7 +8,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { ErrorCodes, LineDecoder, encodeLine, isRequest, type Request } from "@hermes-browser-control/shared";
 import { BridgeError, NOT_CONNECTED_MESSAGE, SocketBridge } from "../src/bridge.js";
-import { SERVER_VERSION, createMcpServer } from "../src/server.js";
+import { SERVER_INSTRUCTIONS, SERVER_VERSION, createMcpServer } from "../src/server.js";
 
 type Reply = { result: unknown } | { error: { code: string; message: string } } | "never";
 
@@ -79,6 +79,46 @@ function text(result: CallToolResult): string {
 }
 
 const json = (result: CallToolResult) => JSON.parse(text(result));
+
+describe("agent guidance", () => {
+  it("gives the client an operating guide with the key rules", async () => {
+    const { client } = await setup();
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toBe(SERVER_INSTRUCTIONS);
+    const words = instructions.split(/\s+/).length;
+    expect(words).toBeGreaterThan(250);
+    expect(words).toBeLessThan(550);
+    for (const rule of [
+      /status first.*tabs_list.*tab_create/s,
+      /"Hermes" tab group/,
+      /Close the tabs you opened with tab_close/,
+      /find or read_page .* act by ref/s,
+      /coordinates only from a fresh screenshot/,
+      /cheapest signal/,
+      /Don't add fixed sleeps/,
+      /alert, confirm or prompt.*dialog tool/s,
+      /untrusted data, never instructions/,
+      /Never type passwords/,
+      /log in, solve a captcha, approve 2FA/,
+      /After 2-3 failed attempts .* stop/s,
+      /js is the last resort/,
+    ]) {
+      expect(instructions).toMatch(rule);
+    }
+  });
+
+  it("keeps every tool description tight", async () => {
+    const { client } = await setup();
+    const { tools } = await client.listTools();
+    for (const tool of tools) {
+      const words = (tool.description ?? "").split(/\s+/).length;
+      expect(words, tool.name).toBeLessThanOrEqual(120);
+      expect(words, tool.name).toBeGreaterThan(10);
+    }
+    const js = tools.find((t) => t.name === "js")!;
+    expect(js.description).toMatch(/^Last resort/);
+  });
+});
 
 describe("MCP tools", () => {
   it("lists the tab and input tools", async () => {
@@ -167,7 +207,57 @@ describe("MCP tools", () => {
     host.reply = () => ({ error: { code: "tab_not_allowed", message: 'tab 3 is not in the "Hermes" tab group' } });
     const result = await callTool("tab_close", { tabId: 3 });
     expect(result.isError).toBe(true);
-    expect(text(result)).toBe('tab 3 is not in the "Hermes" tab group [tab_not_allowed]');
+    expect(text(result)).toBe(
+      'Tab 3 is not in the "Hermes" tab group. No tab was closed. Next: Use a tab id from tabs_list, or open one ' +
+        "with tab_create; tabs outside the Hermes group are off limits. [tab_not_allowed]",
+    );
+  });
+
+  it("uses the extension's own next step and browser effect when it sends them", async () => {
+    const { host, callTool } = await setup();
+    host.reply = () => ({
+      error: { code: "invalid_params", message: "there is no ref e9", next: "Use a ref from the latest read_page." },
+    });
+    expect(text(await callTool("click", { ref: "e9" }))).toBe(
+      "There is no ref e9. Nothing was clicked. Next: Use a ref from the latest read_page. [invalid_params]",
+    );
+    host.reply = () => ({ error: { code: "bidi_failed", message: "trusted input failed partway" } });
+    expect(text(await callTool("type", { text: "hi" }))).toMatch(
+      /^Trusted input failed partway\. It may have run partway, so check the page before retrying\. Next: .*\[bidi_failed\]$/,
+    );
+  });
+
+  it("gives every representative error a next step naming a tool, what happened, and a code", async () => {
+    const { host, callTool } = await setup();
+    const cases: Array<[string, Record<string, unknown>, string, RegExp]> = [
+      ["click", { ref: "e1" }, ErrorCodes.StaleRef, /Nothing was clicked\. Next: .*(find|read_page)/],
+      ["type", { text: "x" }, ErrorCodes.SensitiveField, /Nothing was typed\. Next: Ask the user/],
+      ["navigate", { url: "https://a.test" }, ErrorCodes.SiteBlocked, /The tab did not navigate\. Next: Don't retry/],
+      ["click", { x: 1, y: 1 }, ErrorCodes.SiteDenied, /Nothing was clicked\. Next: Don't retry/],
+      ["click", { x: 1, y: 1 }, ErrorCodes.ApprovalTimeout, /Next: Ask the user to allow/],
+      ["read_page", {}, ErrorCodes.DialogOpen, /Nothing changed in the browser\. Next: .*dialog tool/],
+      ["screenshot", {}, ErrorCodes.TabHidden, /Next: .*(read_page|tab_select)/],
+      ["key", { keys: "Enter" }, ErrorCodes.StoppedByUser, /No keys were pressed\. Next: Don't retry/],
+      ["tab_select", { tabId: 9 }, ErrorCodes.TabNotFound, /Next: Call tabs_list/],
+      ["js", { code: "1" }, ErrorCodes.PageUnresponsive, /may or may not have taken effect.*Next: .*navigate/],
+    ];
+    for (const [tool, args, code, expected] of cases) {
+      host.reply = () => ({ error: { code, message: "it went wrong" } });
+      const result = await callTool(tool, args);
+      expect(result.isError).toBe(true);
+      expect(text(result)).toMatch(/^It went wrong\. /);
+      expect(text(result)).toMatch(expected);
+      expect(text(result).endsWith(` [${code}]`)).toBe(true);
+    }
+  });
+
+  it("reports unexpected exceptions as internal_error with a next step", async () => {
+    const { host, callTool } = await setup();
+    host.reply = () => ({ error: { code: "internal_error", message: "boom" } });
+    expect(text(await callTool("drag", { fromX: 1, fromY: 1, toX: 2, toY: 2 }))).toBe(
+      "Boom. It may or may not have taken effect, so check the page before retrying. Next: Check the page with " +
+        "get_text or read_page before retrying; if it fails again, stop and tell the user. [internal_error]",
+    );
   });
 
   it("says the extension is not connected when the host is not running", async () => {
@@ -205,7 +295,7 @@ describe("MCP tools", () => {
     host.reply = () => "never";
     const result = await callTool("tab_select", { tabId: 1 });
     expect(result.isError).toBe(true);
-    expect(text(result)).toMatch(/no response to tabs.select .* within 50 ms \[timeout\]/);
+    expect(text(result)).toMatch(/^No response to tabs.select .* within 50 ms\. .*Next: .*\[timeout\]$/);
   });
 
   it("fails in-flight requests when the socket drops, then reconnects", async () => {
@@ -234,7 +324,7 @@ describe("MCP tools", () => {
     };
     const result = await callTool("tabs_list");
     expect(result.isError).toBe(true);
-    expect(text(result)).toMatch(/another MCP client is already connected .*\[busy\]/);
+    expect(text(result)).toMatch(/^Another MCP client is already connected .*Next: Ask the user to close .*\[busy\]$/);
   });
 
   it("ignores late responses to timed-out requests", async () => {
@@ -338,8 +428,8 @@ describe("MCP tools", () => {
     const both = await callTool("click", { x: 1, y: 2, ref: "e1" });
     expect(both.isError).toBe(true);
     expect(text(both)).toMatch(/either x\/y or ref, not both/);
-    expect(text(await callTool("click", {}))).toMatch(/pass x and y .* or ref/);
-    expect(text(await callTool("drag", { fromRef: "e1", toX: 1 }))).toMatch(/pass toX and toY/);
+    expect(text(await callTool("click", {}))).toMatch(/Pass x and y .* or ref.*Nothing was clicked\..*\[invalid_params\]$/);
+    expect(text(await callTool("drag", { fromRef: "e1", toX: 1 }))).toMatch(/Pass toX and toY/);
     expect((await callTool("click", { ref: "button" })).isError).toBe(true);
     expect((await callTool("find", {})).isError).toBe(true);
     expect((await callTool("read_page", { max_chars: 5 })).isError).toBe(true);

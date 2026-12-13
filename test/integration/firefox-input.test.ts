@@ -360,7 +360,7 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
     expect(await page("color.value")).toBe("g");
     expect(await call("form_input", { ref: refOf(tree, /checkbox "I agree"/), value: true })).toMatchObject({ checked: true });
     expect(await page("agree.checked")).toBe(true);
-    expect(await callError("form_input", { ref: "e999", value: "x" })).toMatch(/unknown ref e999.*\[invalid_params\]/s);
+    expect(await callError("form_input", { ref: "e999", value: "x" })).toMatch(/no ref e999.*\[invalid_params\]/s);
   });
 
   it("refs go stale after navigation", async () => {

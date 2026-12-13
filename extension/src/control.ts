@@ -20,12 +20,10 @@ import {
 const EXEMPT = new Set<string>([Methods.Ping]);
 
 export const STOPPED_MESSAGE =
-  "stopped by user: the user pressed Stop in Chrome, ending Hermes's control of the browser. " +
-  "Don't retry on your own; ask the user how to continue.";
+  "stopped by user: the user pressed Stop, ending Hermes's control of the browser";
 
 export const PAUSED_MESSAGE =
-  "paused by user: the user paused Hermes in Chrome, so this call did not run. " +
-  "Wait for them to press Resume (ask them if you need to), then try again.";
+  "paused by user: the user paused Hermes, so this call did not run";
 
 /**
  * How long a request waits on a pause before it fails with paused_by_user:

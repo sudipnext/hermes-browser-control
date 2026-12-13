@@ -127,6 +127,6 @@ describe("InputController.screenshot", () => {
     const err = await t.input.screenshot({}).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(MethodError);
     expect(err).toMatchObject({ code: ErrorCodes.TabHidden });
-    expect((err as Error).message).toMatch(/bring the tab to the front.*read_page/);
+    expect((err as Error).message).toMatch(/tab 7 isn't visible/);
   });
 });

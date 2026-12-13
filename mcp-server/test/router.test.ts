@@ -205,9 +205,9 @@ describe("error messages name the browser", () => {
     const pending = router.request("tabs.list");
     server!.end();
     await expect(pending).rejects.toThrow(
-      "Firefox extension disconnected (Firefox closed or the extension was reloaded); retry once it is back",
+      "the Firefox extension disconnected (Firefox closed or the extension was reloaded)",
     );
-    expect(notConnectedMessage("firefox")).toBe("Firefox extension not connected: open Firefox with the Hermes extension enabled");
+    expect(notConnectedMessage("firefox")).toBe("The Firefox extension is not connected: Firefox is closed or the Hermes extension is off");
     await expect(connectUnixSocket("/nonexistent/hermes-firefox.sock", 1_000, "firefox")).rejects.toThrow(
       notConnectedMessage("firefox"),
     );

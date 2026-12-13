@@ -156,7 +156,7 @@ for each failure:
     fix: open Chrome and check chrome://extensions: Hermes Browser Control must be loaded and enabled ...
 ```
 
-- **"Chrome extension not connected"** from every tool, or the toolbar badge shows
+- **"The Chrome extension is not connected"** from every tool, or the toolbar badge shows
   **off**. Open the extension's service worker console (`chrome://extensions` → Hermes
   Browser Control → *service worker*) and look for `native host disconnected`:
   - *Specified native messaging host not found*: the host manifest isn't where this
@@ -457,7 +457,7 @@ never touch your real browser profile.
   `mouse_move`, `form_input`, `js`) on a new origin shows a prompt in the tab's control
   bar and in the popup: *Allow once* (until Stop or the browser closes), *Always allow
   this site* (`chrome.storage.local`), or *Deny*. The call waits up to 60 s, then fails
-  with `approval_timeout` ("waiting for user approval"). The prompt only takes real user
+  with `approval_timeout` ("waiting for the user to approve"). The prompt only takes real user
   clicks (`isTrusted`), and the popup lists approved sites with Revoke. An origin is
   scheme + host + port; every `file:` page is one origin, every `data:` page another;
   `about:blank` needs none. The agent can dismiss a dialog anywhere, but can accept one
@@ -472,8 +472,9 @@ never touch your real browser profile.
   line). Nothing on the agent side can change it.
 - **Sensitive fields.** `type`, character keys and `form_input` into
   `input[type=password]` or a field whose `autocomplete` is `cc-*`, `one-time-code`,
-  `current-password` or `new-password` fail with `sensitive_field`: "ask the user to fill
-  this field themselves".
+  `current-password` or `new-password` fail with `sensitive_field`, and the error tells the agent to ask the user to
+  fill the field. Every error follows one shape (what went wrong, what happened in the
+  browser, the next step, a `[code]`); see [docs/errors.md](docs/errors.md).
 - **Dialogs.** `Page.javascriptDialogOpening` reaches the MCP server as a
   `dialog.opened` event. Every tool result then ends with a note naming the open
   dialog, and an action that opens one returns the dialog in its result. Other calls

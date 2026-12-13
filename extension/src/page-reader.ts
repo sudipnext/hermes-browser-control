@@ -18,6 +18,7 @@ import {
   type ReadPageFilter,
   type ReadPageParams,
   type ReadPageResult,
+  type ErrorHint,
 } from "@hermes-browser-control/shared";
 import {
   boxCandidates,
@@ -31,7 +32,7 @@ import {
   type Snapshot,
 } from "./ax-tree.js";
 import type { DebuggerSessions } from "./debugger.js";
-import { sensitiveFieldError, type TabResolver } from "./input.js";
+import { outsideViewport, sensitiveFieldError, type TabResolver } from "./input.js";
 
 interface FrameTreeNode {
   frame: { id: string; loaderId: string; url: string; name?: string };
@@ -72,8 +73,8 @@ const MAX_BOXES = 3000;
 const BOX_CONCURRENCY = 25;
 const MAX_FIND_LIMIT = 100;
 
-function invalid(message: string): MethodError {
-  return new MethodError(ErrorCodes.InvalidParams, message);
+function invalid(message: string, hint?: ErrorHint): MethodError {
+  return new MethodError(ErrorCodes.InvalidParams, message, undefined, hint);
 }
 
 function stale(message: string): MethodError {
@@ -339,12 +340,15 @@ export class PageReader {
   /** The tab's snapshot, failing if there is none or the page navigated since. */
   private async current(tabId: number): Promise<TabSnapshot> {
     const known = this.snapshots.get(tabId);
-    if (!known) throw invalid(`no read_page snapshot for tab ${tabId}; call read_page first to get element refs`);
+    if (!known) {
+      throw invalid(`there is no read_page snapshot of tab ${tabId} yet, so refs mean nothing`, {
+        next: "Call read_page on this tab first, then use its refs.",
+      });
+    }
     const tree = await this.frameTree(tabId);
     if (tree.frame.loaderId !== known.loaderId) {
       throw stale(
-        `the refs for tab ${tabId} are stale: the page navigated since the last read_page (now ${tree.frame.url}). ` +
-          "Call read_page again for fresh refs.",
+        `the refs for tab ${tabId} are stale: the page navigated since the last read_page (now ${tree.frame.url})`,
       );
     }
     return known;
@@ -356,7 +360,9 @@ export class PageReader {
     const target = snapshot.refs.get(ref);
     if (!target) {
       const range = snapshot.refs.size ? `e1-e${snapshot.refs.size}` : "none";
-      throw invalid(`unknown ref ${ref}; the latest read_page of tab ${tabId} has refs ${range}`);
+      throw invalid(`there is no ref ${ref} in the latest read_page of tab ${tabId} (it has refs ${range})`, {
+        next: "Use a ref from the latest read_page or find of this tab.",
+      });
     }
     return target;
   }
@@ -366,10 +372,10 @@ export class PageReader {
     if (err instanceof MethodError && err.code === ErrorCodes.Internal) {
       const what = `${ref} (${target.role}${target.name ? ` "${target.name}"` : ""})`;
       if (/no node|detached|not found/i.test(err.message)) {
-        throw stale(`element ${what} is no longer in the page; call read_page again for fresh refs`);
+        throw stale(`element ${what} is no longer in the page`);
       }
       if (/box model|layout/i.test(err.message)) {
-        throw stale(`element ${what} is not rendered any more (hidden?); call read_page again`);
+        throw stale(`element ${what} is not rendered any more (hidden or removed)`);
       }
     }
     throw err;
@@ -396,11 +402,7 @@ export class PageReader {
     const right = Math.min(box.x + box.width, viewport.width);
     const bottom = Math.min(box.y + box.height, viewport.height);
     if (right <= left || bottom <= top) {
-      throw invalid(
-        `element ${ref as string} is not inside the viewport` +
-          (box.width <= 0 || box.height <= 0 ? " (it has no size)" : "") +
-          "; scroll to it or call read_page again",
-      );
+      throw outsideViewport(ref as string, box);
     }
     return { x: round2((left + right) / 2), y: round2((top + bottom) / 2) };
   }
@@ -476,7 +478,7 @@ export class PageReader {
     } catch (err) {
       this.staleNode(err, p.ref, target);
     }
-    if (!objectId) throw stale(`element ${p.ref} is no longer in the page; call read_page again`);
+    if (!objectId) throw stale(`element ${p.ref} is no longer in the page`);
     try {
       const { result, exceptionDetails } = await this.sessions.send<{
         result: { value?: { value?: string | string[]; checked?: boolean } };

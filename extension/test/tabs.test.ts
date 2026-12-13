@@ -332,7 +332,7 @@ describe("TabController", () => {
     await expectCode(tabs.navigate({ tabId: tab.id, url: "https://a/", action: "back" }), "invalid_params");
     await expectCode(tabs.navigate({ tabId: tab.id, url: "javascript:alert(1)" }), "invalid_params");
     await expectCode(tabs.navigate({ tabId: tab.id, action: "sideways" }), "invalid_params");
-    await expect(tabs.navigate({ tabId: tab.id, url: "data:text/html,hi" })).rejects.toThrow("use tab_create");
+    await expect(tabs.navigate({ tabId: tab.id, url: "data:text/html,hi" })).rejects.toMatchObject({ code: "invalid_params", next: expect.stringContaining("tab_create") });
     await expectCode(tabs.create({ url: "chrome://settings" }), "invalid_params");
   });
 

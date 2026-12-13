@@ -250,6 +250,6 @@ describe.skipIf(!chromeAvailable)("page reading and refs against Chrome", () => 
     expect(fresh).toContain('button "Other button"');
     expect((await callRaw("click", { ref: refFor("button", "Other button", fresh) })).isError).toBeFalsy();
     const unknown = await callRaw("click", { ref: "e999" });
-    expect(textOf(unknown)).toMatch(/unknown ref e999.*\[invalid_params\]/);
+    expect(textOf(unknown)).toMatch(/no ref e999.*Next: .*read_page.*\[invalid_params\]/);
   });
 });

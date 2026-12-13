@@ -147,7 +147,7 @@ describe("SiteGuard", () => {
     const t = setup(20);
     const err = (await t.run(Methods.Click, {}).catch((e: unknown) => e)) as MethodError;
     expect(err.code).toBe(ErrorCodes.ApprovalTimeout);
-    expect(err.message).toMatch(/waiting for user approval to act on https:\/\/example\.com/);
+    expect(err.message).toMatch(/waiting for the user to approve https:\/\/example\.com/);
     expect(t.guard.pending()).toEqual([]);
   });
 

@@ -758,8 +758,8 @@ function fileInputFor(el: Element): HTMLInputElement | null {
 function untrustedFile(): never {
   fail(
     "untrusted",
-    "this opens a file chooser, which synthetic input (Firefox) can't do: ask the user to pick the file, " +
-      'or run this step in Chrome (browser: "chrome") or with Firefox in trusted mode',
+    "this click opens a file chooser, which synthetic input (Firefox) can't drive; the user must pick the file, " +
+      "or the step must run in Chrome or in Firefox's trusted mode",
   );
 }
 

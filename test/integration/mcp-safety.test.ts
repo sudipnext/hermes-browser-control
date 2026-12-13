@@ -220,7 +220,7 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
 
   it("refuses blocked sites, including rules the user adds in the popup", async () => {
     const paypal = await callExpectingError("navigate", { tabId, url: "https://www.paypal.com/signin" });
-    expect(paypal).toMatch(/^opening https:\/\/www\.paypal\.com\/signin is refused: .*blocklist.*\[site_blocked\]$/s);
+    expect(paypal).toMatch(/^Opening https:\/\/www\.paypal\.com\/signin is refused: .*blocklist.*Next: Don't retry.*\[site_blocked\]$/s);
     expect(await callExpectingError("tab_create", { url: "chrome://settings" })).toMatch(/\[site_blocked\]/);
     // The tab stayed where it was.
     expect((await call("tabs_list")).tabs.find((t: { id: number }) => t.id === tabId).url).toBe(pageUrl);
@@ -249,10 +249,10 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     const cc = await refOf("Card number");
 
     expect(await callExpectingError("type", { tabId, ref: pw, text: "hunter2" })).toMatch(
-      /refusing to type into a password field: ask the user to fill this field themselves \[sensitive_field\]/,
+      /^Hermes doesn't type into a password field\. Nothing was typed\. Next: Ask the user to fill this field themselves.*\[sensitive_field\]$/,
     );
     expect(await callExpectingError("form_input", { tabId, ref: cc, value: "4111111111111111" })).toMatch(
-      /payment card field \(autocomplete=cc-number\): ask the user to fill this field.*\[sensitive_field\]/,
+      /payment card field \(autocomplete=cc-number\)\. The field was not changed\. Next: Ask the user to fill this field.*\[sensitive_field\]/,
     );
     expect(await cdp.evaluate(pageUrl, "[pw.value, cc.value]")).toEqual(["", ""]);
 

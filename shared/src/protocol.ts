@@ -84,8 +84,13 @@ export interface Request<P = unknown> {
 export interface ProtocolError {
   /** Stable machine-readable code, e.g. "method_not_found". */
   code: string;
+  /** What went wrong, one plain sentence (see docs/errors.md). */
   message: string;
   data?: unknown;
+  /** What the agent should do next, when it differs from ERROR_GUIDE[code].next. */
+  next?: string;
+  /** What happened in the browser, when it differs from ERROR_GUIDE[code].effect. */
+  effect?: ErrorEffect;
 }
 
 export interface SuccessResponse<R = unknown> {
@@ -159,7 +164,109 @@ export const ErrorCodes = {
   BidiUnavailable: "bidi_unavailable",
   /** Host only: a WebDriver BiDi action failed after it was sent; it may have run, so it isn't retried. */
   BidiFailed: "bidi_failed",
+  /** Another MCP client already holds this browser's native host socket. */
+  Busy: "busy",
 } as const;
+
+export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
+
+/**
+ * What a failed call did in the browser:
+ *  - "none": nothing happened (the request was refused or never sent);
+ *  - "unknown": it may or may not have taken effect (lost connection, timeout);
+ *  - "partial": it started and may have done part of the work.
+ */
+export type ErrorEffect = "none" | "unknown" | "partial";
+
+/** Per-error overrides a thrower can attach (see MethodError). */
+export interface ErrorHint {
+  next?: string;
+  effect?: ErrorEffect;
+}
+
+/**
+ * The default next step and browser effect for every error code. The MCP
+ * server turns an error into: what went wrong (the message), what happened in
+ * the browser (effect, phrased per tool), what to do next, then [code]. A
+ * thrower overrides next/effect only when it knows better (docs/errors.md).
+ */
+export const ERROR_GUIDE: Record<ErrorCode, { next: string; effect: ErrorEffect }> = {
+  method_not_found: {
+    next: "Update the Hermes extension and MCP server to the same version (status shows both); use another tool meanwhile.",
+    effect: "none",
+  },
+  invalid_request: { next: "Check the tool arguments and try again.", effect: "none" },
+  internal_error: {
+    next: "Check the page with get_text or read_page before retrying; if it fails again, stop and tell the user.",
+    effect: "unknown",
+  },
+  extension_disconnected: {
+    next: "Call status; if the browser is closed or the extension is off, ask the user to open it, then retry.",
+    effect: "unknown",
+  },
+  message_too_large: { next: "Send less: shorter text or code, or a smaller max_chars.", effect: "none" },
+  invalid_params: { next: "Fix the arguments as described and try again.", effect: "none" },
+  tab_not_found: { next: "Call tabs_list for the current tab ids, or open a tab with tab_create.", effect: "none" },
+  tab_not_allowed: {
+    next: "Use a tab id from tabs_list, or open one with tab_create; tabs outside the Hermes group are off limits.",
+    effect: "none",
+  },
+  debugger_canceled: { next: "Ask the user whether Hermes may continue in this tab before calling again.", effect: "none" },
+  debugger_unavailable: {
+    next: "Ask the user to close DevTools or other debuggers on this tab; browser pages such as chrome:// can't be controlled.",
+    effect: "none",
+  },
+  stale_ref: { next: "Call find or read_page for fresh refs, then retry with the new ref.", effect: "none" },
+  stopped_by_user: { next: "Don't retry on your own; ask the user how to continue.", effect: "none" },
+  paused_by_user: { next: "Wait for the user to press Resume (ask them if needed), then retry.", effect: "none" },
+  site_blocked: { next: "Don't retry or work around it; ask the user to do this part themselves.", effect: "none" },
+  site_denied: {
+    next: "Don't retry; ask the user (they can change it in the Hermes toolbar popup).",
+    effect: "none",
+  },
+  approval_timeout: {
+    next: "Ask the user to allow the site in the Hermes control bar or toolbar popup, then retry.",
+    effect: "none",
+  },
+  sensitive_field: {
+    next: "Ask the user to fill this field themselves; never type passwords, card numbers or one-time codes.",
+    effect: "none",
+  },
+  dialog_open: { next: "Accept or dismiss it with the dialog tool, then retry.", effect: "none" },
+  script_error: {
+    next: "Fix the script, or use read_page, find and the action tools instead of js.",
+    effect: "partial",
+  },
+  page_unresponsive: {
+    next: 'Reload with navigate (action "reload") or open the page in a new tab; ask the user if it keeps happening.',
+    effect: "unknown",
+  },
+  tab_hidden: {
+    next: "Use read_page or get_text, which work on background tabs, or call tab_select and retry; if the window is minimized or covered, ask the user to show it.",
+    effect: "none",
+  },
+  timeout: {
+    next: "Check the page with get_text or read_page before retrying; call status if the browser seems gone.",
+    effect: "unknown",
+  },
+  not_yet_supported_in_firefox: { next: 'Do this step another way, or pass browser: "chrome".', effect: "none" },
+  browser_not_connected: {
+    next: "Call status to see which browsers are connected, or ask the user to open this one with the Hermes extension.",
+    effect: "none",
+  },
+  untrusted_input_rejected: {
+    next: 'Run this step in Chrome (browser: "chrome"), or ask the user to do it.',
+    effect: "none",
+  },
+  bidi_unavailable: { next: "Retry; the extension falls back to synthetic input.", effect: "none" },
+  bidi_failed: { next: "Check the page with read_page before retrying.", effect: "partial" },
+  busy: { next: "Ask the user to close the other Hermes session using this browser, then retry.", effect: "none" },
+};
+
+/** The guide entry for a code; unknown codes get the internal_error one. */
+export function errorGuide(code: string): { next: string; effect: ErrorEffect } {
+  return (ERROR_GUIDE as Record<string, { next: string; effect: ErrorEffect }>)[code] ?? ERROR_GUIDE.internal_error;
+}
 
 // --- Trusted input in Firefox (WebDriver BiDi) -------------------------------------
 //
@@ -212,16 +319,24 @@ export interface BidiPerformParams {
 
 /**
  * An error a method handler throws on purpose. Its code reaches the caller
- * as-is; any other exception becomes `internal_error`.
+ * as-is; any other exception becomes `internal_error`. The message says what
+ * went wrong in one sentence, without the next step: that comes from
+ * ERROR_GUIDE[code], or from `hint` when this error needs a different one.
  */
 export class MethodError extends Error {
+  readonly next?: string;
+  readonly effect?: ErrorEffect;
+
   constructor(
     readonly code: string,
     message: string,
     readonly data?: unknown,
+    hint: ErrorHint = {},
   ) {
     super(message);
     this.name = "MethodError";
+    if (hint.next !== undefined) this.next = hint.next;
+    if (hint.effect !== undefined) this.effect = hint.effect;
   }
 }
 
@@ -272,8 +387,11 @@ export function errorResponse(
   code: string,
   message: string,
   data?: unknown,
+  hint: ErrorHint = {},
 ): ErrorResponse {
   const error: ProtocolError = { code, message };
   if (data !== undefined) error.data = data;
+  if (hint.next !== undefined) error.next = hint.next;
+  if (hint.effect !== undefined) error.effect = hint.effect;
   return { id, error };
 }

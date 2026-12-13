@@ -79,7 +79,7 @@ describe("AgentControl", () => {
     control.pause();
     const exec = vi.fn(async () => ok(1));
     const held = await control.run({ id: 1, method: "click" }, exec);
-    expect(held).toMatchObject({ id: 1, error: { code: ErrorCodes.PausedByUser, message: expect.stringMatching(/Resume/) } });
+    expect(held).toMatchObject({ id: 1, error: { code: ErrorCodes.PausedByUser, message: expect.stringMatching(/^paused by user/) } });
     expect(exec).not.toHaveBeenCalled();
     expect(control.state).toEqual({ paused: true, pending: 0 });
     // A later Resume doesn't run it; new requests run again.

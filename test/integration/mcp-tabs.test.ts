@@ -112,7 +112,7 @@ describe.skipIf(!chromeAvailable)("MCP tab tools against Chrome", () => {
 
   it("rejects disallowed URLs and unknown tabs", async () => {
     expect(await callExpectingError("navigate", { tabId, url: "javascript:alert(1)" })).toMatch(/invalid_params/);
-    expect(await callExpectingError("navigate", { tabId, url: dataPage("X") })).toMatch(/use tab_create/);
+    expect(await callExpectingError("navigate", { tabId, url: dataPage("X") })).toMatch(/Next: Open it with tab_create.*\[invalid_params\]/);
     expect(await callExpectingError("tab_select", { tabId: 987654 })).toMatch(/tab_not_found/);
   });
 

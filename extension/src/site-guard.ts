@@ -73,15 +73,14 @@ function siteBlocked(url: string, rule: BlockRule, what: string): MethodError {
   return new MethodError(
     ErrorCodes.SiteBlocked,
     `${what} ${url} is refused: it matches "${rule.source}" on the user's Hermes blocklist` +
-      `${rule.label ? ` (${rule.label})` : ""}. Hermes can't use this site; ask the user to do this part themselves.`,
+      `${rule.label ? ` (${rule.label})` : ""}`,
   );
 }
 
 function siteDenied(origin: string): MethodError {
   return new MethodError(
     ErrorCodes.SiteDenied,
-    `the user denied Hermes access to ${origin}. Don't retry; ask the user (they can change this in the Hermes ` +
-      "toolbar popup).",
+    `the user denied Hermes access to ${origin}`,
   );
 }
 
@@ -161,9 +160,13 @@ export class SiteGuard {
           (p) => p.request.id === request.id,
           new MethodError(
             ErrorCodes.ApprovalTimeout,
-            `timed out after ${Math.round(this.timeoutMs / 1000)} s waiting for user approval to act on ${origin} ` +
-              `(the prompt is in the Hermes control bar of tab ${tabId} and in the toolbar popup). ` +
-              "Ask the user to allow the site, then retry.",
+            `timed out after ${Math.round(this.timeoutMs / 1000)} s waiting for the user to approve ${origin}`,
+            undefined,
+            {
+              next:
+                `Ask the user to allow ${origin} in the Hermes control bar of tab ${tabId} or in the toolbar popup, ` +
+                "then retry.",
+            },
           ),
         );
       }, this.timeoutMs);
@@ -303,7 +306,7 @@ function interruptedResult(err: DialogInterrupt, done?: unknown): InterruptedByD
     ...base,
     tabId: err.dialog.tabId,
     dialog: err.dialog,
-    note: `${err.message.replace(/ in tab \d+/, "")}; the page is blocked until then`,
+    note: `${err.message.replace(/ in tab \d+/, "")}: accept or dismiss it with the dialog tool; the page is blocked until then`,
   };
 }
 
@@ -346,7 +349,9 @@ export function gateHandlers(
           throw new MethodError(
             ErrorCodes.SiteDenied,
             `accepting a dialog on ${originKey(tabUrl(tab))} needs the user's approval of that site, which it ` +
-              "doesn't have; dismiss it, or ask the user to accept it themselves",
+              "doesn't have",
+            undefined,
+            { next: 'Call dialog with action "dismiss", or ask the user to accept it themselves.' },
           );
         }
         return handler(params);

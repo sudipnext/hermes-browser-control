@@ -153,9 +153,9 @@ export class TrustedInput {
         }
         throw new MethodError(
           ErrorCodes.Internal,
-          `trusted input (WebDriver BiDi) failed and may have run partway, so it wasn't repeated: ${
-            err instanceof Error ? err.message : String(err)
-          }. Check the page (screenshot) before retrying.`,
+          `trusted input (WebDriver BiDi) failed and wasn't repeated: ${err instanceof Error ? err.message : String(err)}`,
+          undefined,
+          { next: "Check the page with read_page or get_text before retrying.", effect: "partial" },
         );
       }
     }

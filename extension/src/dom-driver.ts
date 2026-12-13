@@ -68,6 +68,7 @@ import {
   type ScreenGeometry,
   type ScreenshotParams,
   type ScreenshotResult,
+  type ErrorHint,
 } from "@hermes-browser-control/shared";
 import { clickActions, dragActions, keyActions, moveActions, scrollActions, typeActions } from "./bidi-actions.js";
 import { buildSnapshot, findNodes, renderSnapshot, type Box, type FrameInput, type Snapshot } from "./ax-tree.js";
@@ -76,7 +77,7 @@ import { DIALOG_EVENT, type AgentFailure, type DialogRecord, type DomFrame, type
 import type { Driver, DriverContext } from "./driver.js";
 import type { InputHandlers, ReaderHandlers, ScriptHandlers } from "./handlers.js";
 import { imageDimensions } from "./image-size.js";
-import { sensitiveFieldError, type TabResolver } from "./input.js";
+import { outsideViewport, sensitiveFieldError, type TabResolver } from "./input.js";
 import { getTextLimit, getTextResult, readPageText } from "./page-reader.js";
 import { evaluateResult, parseEvaluateParams, scriptThrew } from "./scripting.js";
 import { TrustedInput } from "./trusted-input.js";
@@ -101,7 +102,7 @@ export interface DomDriverApi {
 /** After activating a background tab, give Firefox a moment to paint it. */
 const ACTIVATE_SETTLE_MS = 150;
 
-const invalid = (message: string) => new MethodError(ErrorCodes.InvalidParams, message);
+const invalid = (message: string, hint?: ErrorHint) => new MethodError(ErrorCodes.InvalidParams, message, undefined, hint);
 
 function finite(value: unknown, name: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) throw invalid(`${name} must be a finite number`);
@@ -298,8 +299,8 @@ const MODIFIER_KEYS: Array<[number, string]> = [
 const modifierDefs = (mask: number): KeyDefinition[] =>
   MODIFIER_KEYS.filter(([bit]) => mask & bit).map(([, key]) => ({ key, code: `${key}Left`, windowsVirtualKeyCode: 0 }));
 
-function untrusted(message: string): MethodError {
-  return new MethodError(ErrorCodes.UntrustedInputRejected, message);
+function untrusted(message: string, hint?: ErrorHint): MethodError {
+  return new MethodError(ErrorCodes.UntrustedInputRejected, message, undefined, hint);
 }
 
 export class DomDriver implements Driver {
@@ -623,7 +624,7 @@ export class DomDriver implements Driver {
       case "invalid":
         throw invalid(message);
       case "stale":
-        throw new MethodError(ErrorCodes.StaleRef, `${message}; call read_page again for fresh refs`);
+        throw new MethodError(ErrorCodes.StaleRef, message);
       case "sensitive":
         throw sensitiveFieldError(message);
       case "untrusted":
@@ -686,7 +687,11 @@ export class DomDriver implements Driver {
   /** The tab's snapshot, failing if there is none or the page navigated since. */
   private async current(tabId: number): Promise<{ snapshot: Snapshot; token: string; url: string }> {
     const known = this.snapshots.get(tabId);
-    if (!known) throw invalid(`no read_page snapshot for tab ${tabId}; call read_page first to get element refs`);
+    if (!known) {
+      throw invalid(`there is no read_page snapshot of tab ${tabId} yet, so refs mean nothing`, {
+        next: "Call read_page on this tab first, then use its refs.",
+      });
+    }
     let token: string | null = null;
     try {
       const reply = await this.run<AgentReply>(tabId, callAgent, ["token", []]);
@@ -697,7 +702,7 @@ export class DomDriver implements Driver {
     if (token !== known.token) {
       throw new MethodError(
         ErrorCodes.StaleRef,
-        `the refs for tab ${tabId} are stale: the page navigated since the last read_page. Call read_page again for fresh refs.`,
+        `the refs for tab ${tabId} are stale: the page navigated since the last read_page`,
       );
     }
     return known;
@@ -709,7 +714,9 @@ export class DomDriver implements Driver {
     const target = snapshot.refs.get(ref);
     if (!target) {
       const range = snapshot.refs.size ? `e1-e${snapshot.refs.size}` : "none";
-      throw invalid(`unknown ref ${ref}; the latest read_page of tab ${tabId} has refs ${range}`);
+      throw invalid(`there is no ref ${ref} in the latest read_page of tab ${tabId} (it has refs ${range})`, {
+        next: "Use a ref from the latest read_page or find of this tab.",
+      });
     }
     return { id: target.backendNodeId, token, label: `${ref} (${target.role}${target.name ? ` "${target.name}"` : ""})` };
   }
@@ -732,11 +739,7 @@ export class DomDriver implements Driver {
     const right = Math.min(box.x + box.width, viewport.width);
     const bottom = Math.min(box.y + box.height, viewport.height);
     if (right <= left || bottom <= top) {
-      throw invalid(
-        `element ${ref as string} is not inside the viewport` +
-          (box.width <= 0 || box.height <= 0 ? " (it has no size)" : "") +
-          "; scroll to it or call read_page again",
-      );
+      throw outsideViewport(ref as string, box);
     }
     return { x: round2((left + right) / 2), y: round2((top + bottom) / 2) };
   }
@@ -833,10 +836,9 @@ export class DomDriver implements Driver {
     this.pointer(tabId, x, y, "click");
     // Hermes can't drive a file chooser in either mode: refuse before clicking.
     if (button === "left" && (await this.agent<boolean>(tabId, "fileChooserAt", x, y))) {
-      throw untrusted(
-        "this opens a file chooser, which Hermes can't drive in Firefox: ask the user to pick the file, " +
-          'or run this step in Chrome (browser: "chrome")',
-      );
+      throw untrusted("this click opens a file chooser, which Hermes can't drive in Firefox", {
+        next: 'Ask the user to pick the file, or run this step in Chrome (browser: "chrome").',
+      });
     }
     if (await this.viaBidi(tabId, () => clickActions(x, y, button, clickCount, modifierDefs(modifierMask)))) {
       return { x, y, inputMode: "trusted" };

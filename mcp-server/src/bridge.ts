@@ -13,13 +13,29 @@ import {
   isEvent,
   isResponse,
   type BrowserName,
+  type ErrorEffect,
+  type ErrorHint,
   type Message,
 } from "@hermes-browser-control/shared";
 
-/** "Chrome extension not connected: ..." (or Firefox's). */
+/** "The Chrome extension is not connected: ..." (or Firefox's). */
 export function notConnectedMessage(browser: BrowserName): string {
   const label = BROWSER_LABELS[browser];
-  return `${label} extension not connected: open ${label} with the Hermes extension enabled`;
+  return `The ${label} extension is not connected: ${label} is closed or the Hermes extension is off`;
+}
+
+/** The next step for a browser that isn't connected. */
+export function notConnectedNext(browser: BrowserName): string {
+  const label = BROWSER_LABELS[browser];
+  return `Ask the user to open ${label} with the Hermes extension enabled, then retry (status shows the connection).`;
+}
+
+/** Nothing was sent: the socket isn't there. */
+function notConnectedError(browser: BrowserName, detail = ""): BridgeError {
+  return new BridgeError(ErrorCodes.ExtensionDisconnected, `${notConnectedMessage(browser)}${detail}`, {
+    next: notConnectedNext(browser),
+    effect: "none",
+  });
 }
 
 export const NOT_CONNECTED_MESSAGE = notConnectedMessage("chrome");
@@ -28,12 +44,18 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 3_000;
 
 export class BridgeError extends Error {
+  readonly next?: string;
+  readonly effect?: ErrorEffect;
+
   constructor(
     readonly code: string,
     message: string,
+    hint: ErrorHint = {},
   ) {
     super(message);
     this.name = "BridgeError";
+    if (hint.next !== undefined) this.next = hint.next;
+    if (hint.effect !== undefined) this.effect = hint.effect;
   }
 }
 
@@ -63,12 +85,11 @@ export function connectUnixSocket(
   timeoutMs: number = DEFAULT_CONNECT_TIMEOUT_MS,
   browser: BrowserName = "chrome",
 ): Promise<Duplex> {
-  const notConnected = notConnectedMessage(browser);
   return new Promise((resolve, reject) => {
     const socket = createConnection(socketPath);
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new BridgeError(ErrorCodes.ExtensionDisconnected, `${notConnected} (connect timed out)`));
+      reject(notConnectedError(browser, " (connect timed out)"));
     }, timeoutMs);
     socket.once("connect", () => {
       clearTimeout(timer);
@@ -79,7 +100,7 @@ export function connectUnixSocket(
       clearTimeout(timer);
       // ENOENT: no socket file (host not running). ECONNREFUSED: stale file.
       const detail = err.code === "ENOENT" || err.code === "ECONNREFUSED" ? "" : ` (${err.message})`;
-      reject(new BridgeError(ErrorCodes.ExtensionDisconnected, `${notConnected}${detail}`));
+      reject(notConnectedError(browser, detail));
     });
   });
 }
@@ -135,12 +156,12 @@ export class SocketBridge {
       line = encodeLine(params === undefined ? { id, method } : { id, method, params });
     } catch (err) {
       const code = err instanceof FrameTooLargeError ? ErrorCodes.MessageTooLarge : ErrorCodes.Internal;
-      throw new BridgeError(code, (err as Error).message);
+      throw new BridgeError(code, (err as Error).message, { effect: "none" });
     }
     const timeoutMs = opts.timeoutMs ?? this.requestTimeoutMs;
     return new Promise<R>((resolve, reject) => {
       if (socket.destroyed || !socket.writable) {
-        reject(new BridgeError(ErrorCodes.ExtensionDisconnected, notConnectedMessage(this.options.browser ?? "chrome")));
+        reject(notConnectedError(this.options.browser ?? "chrome"));
         return;
       }
       const timer = setTimeout(() => {
@@ -156,7 +177,7 @@ export class SocketBridge {
     const socket = this.socket;
     this.socket = null;
     socket?.destroy();
-    this.failAll(new BridgeError(ErrorCodes.ExtensionDisconnected, "bridge closed"));
+    this.failAll(new BridgeError(ErrorCodes.ExtensionDisconnected, "the MCP server closed its connection to the extension"));
   }
 
   private ensureConnected(): Promise<Duplex> {
@@ -185,7 +206,9 @@ export class SocketBridge {
         messages = decoder.push(chunk);
       } catch (err) {
         this.log("bad data from native host:", err);
-        closeReason = new BridgeError(ErrorCodes.Internal, `bad data from native host: ${(err as Error).message}`);
+        closeReason = new BridgeError(ErrorCodes.Internal, `the native host sent unreadable data (${(err as Error).message})`, {
+          next: "Retry once; if it happens again, ask the user to reinstall Hermes Browser Control (doctor checks the setup).",
+        });
         socket.destroy();
         return;
       }
@@ -204,7 +227,8 @@ export class SocketBridge {
         closeReason ??
           new BridgeError(
             ErrorCodes.ExtensionDisconnected,
-            `${this.label} extension disconnected (${this.label} closed or the extension was reloaded); retry once it is back`,
+            `the ${this.label} extension disconnected (${this.label} closed or the extension was reloaded)`,
+            { next: `Call status; retry once ${this.label} is back, or ask the user to reopen it.` },
           ),
       );
     });
@@ -217,19 +241,19 @@ export class SocketBridge {
       if (!entry) return null; // timed out already
       this.pending.delete(message.id as number);
       clearTimeout(entry.timer);
-      if (isErrorResponse(message)) entry.reject(new BridgeError(message.error.code, message.error.message));
+      if (isErrorResponse(message)) {
+        const { code, message: text, next, effect } = message.error;
+        entry.reject(new BridgeError(code, text, { next, effect }));
+      }
       else entry.resolve(message.result);
       return null;
     }
     if (isEvent(message) && message.event === "error") {
       const data = (message.data ?? {}) as { code?: string; message?: string };
       if (data.code === "busy") {
-        return new BridgeError(
-          "busy",
-          `another MCP client is already connected to the ${this.label} extension; close the other Hermes session using it`,
-        );
+        return new BridgeError(ErrorCodes.Busy, `another MCP client is already connected to the ${this.label} extension`);
       }
-      return new BridgeError(data.code ?? ErrorCodes.Internal, data.message ?? "native host error");
+      return new BridgeError(data.code ?? ErrorCodes.Internal, data.message ?? "the native host reported an error");
     }
     if (isEvent(message)) {
       for (const listener of this.eventListeners) {

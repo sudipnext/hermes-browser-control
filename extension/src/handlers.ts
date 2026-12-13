@@ -101,13 +101,15 @@ export async function dispatch(
   const request: Request = message;
   const handler = handlers.get(request.method);
   if (!handler) {
-    return errorResponse(request.id, ErrorCodes.MethodNotFound, `unknown method: ${request.method}`);
+    return errorResponse(request.id, ErrorCodes.MethodNotFound, `this extension version has no method ${request.method}`);
   }
   try {
     const result = await handler(request.params);
     return { id: request.id, result: result ?? null };
   } catch (err) {
-    if (err instanceof MethodError) return errorResponse(request.id, err.code, err.message, err.data);
+    if (err instanceof MethodError) {
+      return errorResponse(request.id, err.code, err.message, err.data, { next: err.next, effect: err.effect });
+    }
     const message = err instanceof Error ? err.message : String(err);
     return errorResponse(request.id, ErrorCodes.Internal, message);
   }

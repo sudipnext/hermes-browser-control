@@ -89,8 +89,12 @@ export class DialogInterrupt extends MethodError {
   constructor(readonly dialog: DialogInfo) {
     super(
       ErrorCodes.DialogOpen,
-      `${describeDialog(dialog)} opened in tab ${dialog.tabId}; accept or dismiss it with the dialog tool`,
+      `${describeDialog(dialog)} opened in tab ${dialog.tabId}`,
       dialog,
+      {
+        next: "Accept or dismiss it with the dialog tool; don't repeat the action, it already ran.",
+        effect: "partial",
+      },
     );
     this.name = "DialogInterrupt";
   }
@@ -99,7 +103,7 @@ export class DialogInterrupt extends MethodError {
 function dialogOpenError(d: DialogInfo): MethodError {
   return new MethodError(
     ErrorCodes.DialogOpen,
-    `${describeDialog(d)} is open in tab ${d.tabId} and blocks the page; accept or dismiss it with the dialog tool first`,
+    `${describeDialog(d)} is open in tab ${d.tabId} and blocks the page`,
     d,
   );
 }
@@ -202,7 +206,9 @@ export class DebuggerSessions {
       throw new MethodError(
         ErrorCodes.DebuggerCanceled,
         `the user canceled debugging of tab ${tabId} (Cancel on Chrome's debugging banner), so Hermes stopped ` +
-          "controlling it. Ask the user before trying again; the next call will reattach.",
+          "controlling it",
+        undefined,
+        { next: "Ask the user whether Hermes may continue in this tab; the next call reattaches." },
       );
     }
     if (this.attached.has(tabId)) return;
@@ -309,8 +315,8 @@ export class DebuggerSessions {
     throw new MethodError(
       ErrorCodes.PageUnresponsive,
       loading
-        ? `the page in tab ${tabId} doesn't respond, even after stopping its pending navigation; navigate elsewhere or reload`
-        : `the page in tab ${tabId} doesn't respond (a script may be stuck); wait, reload, or navigate elsewhere`,
+        ? `the page in tab ${tabId} doesn't respond, even after stopping its pending navigation`
+        : `the page in tab ${tabId} doesn't respond (a script may be stuck)`,
     );
   }
 

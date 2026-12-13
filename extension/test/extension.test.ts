@@ -17,7 +17,7 @@ describe("dispatch", () => {
   it("returns method_not_found for unknown methods", async () => {
     expect(await dispatch(handlers, { id: "x", method: "nope" })).toEqual({
       id: "x",
-      error: { code: "method_not_found", message: "unknown method: nope" },
+      error: { code: "method_not_found", message: "this extension version has no method nope" },
     });
   });
 

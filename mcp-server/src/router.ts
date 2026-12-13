@@ -3,12 +3,17 @@
 // connected browser, or with both connected the one the user touched last
 // (Chrome if neither has reported activity yet). The result then says which.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { BROWSERS, BROWSER_LABELS, ErrorCodes, Events, type BrowserName } from "@hermes-browser-control/shared";
+import { BROWSERS, BROWSER_LABELS, ErrorCodes, Events, type BrowserName, type ErrorEffect } from "@hermes-browser-control/shared";
 import type { ClientSocket } from "@hermes-browser-control/shared/socket-path";
 import { BridgeError, SocketBridge, connectUnixSocket, type Connector, type EventListener } from "./bridge.js";
 
 export const NO_BROWSER_MESSAGE =
-  "No browser connected: open Chrome or Firefox with the Hermes extension enabled";
+  "No browser is connected: Chrome and Firefox are closed or the Hermes extension is off in both";
+
+const NO_BROWSER_HINT = {
+  next: "Ask the user to open Chrome or Firefox with the Hermes extension enabled, then retry (status shows the connection).",
+  effect: "none",
+} as const;
 
 export interface RouterOptions {
   sockets: ClientSocket[];
@@ -129,7 +134,7 @@ export class BrowserRouter {
     if (browsers.length === 1) return { browser: browsers[0]! };
     const up = await this.connected();
     if (up.length === 0) {
-      throw new BridgeError(ErrorCodes.ExtensionDisconnected, NO_BROWSER_MESSAGE);
+      throw new BridgeError(ErrorCodes.ExtensionDisconnected, NO_BROWSER_MESSAGE, NO_BROWSER_HINT);
     }
     if (up.length === 1) return { browser: up[0]! };
     const ranked = [...up].sort((a, b) => (this.lastActivity.get(b) ?? 0) - (this.lastActivity.get(a) ?? 0));
@@ -157,14 +162,15 @@ export class BrowserRouter {
         return await bridge.request<R>(method, params, opts);
       } catch (err) {
         if (err instanceof BridgeError && err.code === ErrorCodes.ExtensionDisconnected && !bridge.connected) {
-          throw notConnected(browser, err.message);
+          // A dropped socket may have taken an action with it; a refused connect sent nothing.
+          throw notConnected(browser, err.message, err.effect ?? "unknown");
         }
         throw err;
       }
     }
     const pick = await this.pickDefault().catch((err) => {
       if (err instanceof BridgeError && err.code === ErrorCodes.ExtensionDisconnected && this.bridges.size > 1) {
-        throw new BridgeError(ErrorCodes.ExtensionDisconnected, NO_BROWSER_MESSAGE);
+        throw new BridgeError(ErrorCodes.ExtensionDisconnected, NO_BROWSER_MESSAGE, NO_BROWSER_HINT);
       }
       throw err;
     });
@@ -185,10 +191,12 @@ export class BrowserRouter {
   }
 }
 
-function notConnected(browser: BrowserName, detail: string): BridgeError {
+/** "<Browser> is not connected: <why>", where why is a reason or the bridge's own error. */
+function notConnected(browser: BrowserName, why: string, effect: ErrorEffect = "none"): BridgeError {
   const label = BROWSER_LABELS[browser];
-  return new BridgeError(
-    ErrorCodes.BrowserNotConnected,
-    `${label} is not connected: open ${label} with the Hermes extension enabled (${detail})`,
-  );
+  const message = `${label} is not connected: ${why.charAt(0).toLowerCase()}${why.slice(1)}`;
+  return new BridgeError(ErrorCodes.BrowserNotConnected, message, {
+    next: `Call status to see which browsers are connected, or ask the user to open ${label} with the Hermes extension enabled.`,
+    effect,
+  });
 }

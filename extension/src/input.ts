@@ -117,7 +117,22 @@ const FOCUSED_FIELD_EXPRESSION = `(() => {
 export function sensitiveFieldError(reason: string): MethodError {
   return new MethodError(
     ErrorCodes.SensitiveField,
-    `refusing to type into ${reason}: ask the user to fill this field themselves`,
+    `Hermes doesn't type into ${reason}`,
+  );
+}
+
+/** The error for acting on a ref whose element isn't on screen. */
+export function outsideViewport(ref: string, box: { width: number; height: number }): MethodError {
+  const sizeless = box.width <= 0 || box.height <= 0;
+  return new MethodError(
+    ErrorCodes.InvalidParams,
+    `element ${ref} is not inside the viewport${sizeless ? " (it has no size)" : ""}`,
+    undefined,
+    {
+      next: sizeless
+        ? "It is probably hidden: call read_page again and pick a visible element."
+        : "Scroll it into view with scroll, or call read_page again for a ref that is on screen.",
+    },
   );
 }
 
@@ -126,7 +141,7 @@ export function tabHiddenError(tabId: number): MethodError {
   return new MethodError(
     ErrorCodes.TabHidden,
     `tab ${tabId} isn't visible (a background tab, or its window is minimized or covered), so Chrome can't ` +
-      `screenshot it; ask the user to bring the tab to the front, or use read_page / get_text, which work in the background`,
+      "screenshot it",
   );
 }
 
@@ -352,7 +367,7 @@ export class InputController {
     const label = what === "point" ? "" : `${what} `;
     if (ref !== undefined) {
       if (x !== undefined || y !== undefined) throw invalid(`pass either ${label}x/y or a ${label}ref, not both`);
-      if (!this.options.refs) throw invalid("element refs are not available");
+      if (!this.options.refs) throw invalid("element refs are not available here; pass x/y from a screenshot");
       const at = await this.options.refs.refPoint(tabId, ref, { scroll });
       return { ...at, ref: ref as string };
     }
